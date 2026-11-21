@@ -1,0 +1,54 @@
+# Synthetic 15-second counter scrapes with a one-scrape utilisation spike at 5m.
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: "node_cpu_seconds_total{job=\"node_exporter\",instance=\"10.10.10.10:9100\",mode=\"idle\",cpu=\"0\"}"
+        values: "100.0 114.0 128.0 142.0 156.0 170.0 184.0 198.0 212.0 226.0 240.0 254.0 268.0 282.0 296.0 310.0 324.0 338.0 352.0 366.0 372.9 386.9"
+    promql_expr_test:
+      - expr: >-
+          round(100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))), 0.01)
+        eval_time: 5m
+        exp_samples:
+          - labels: '{}'
+            value: 54
+      - expr: >-
+          round(100 * (1 - avg(rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m]))), 0.01)
+        eval_time: 5m1s
+        exp_samples:
+          - labels: '{}'
+            value: 9.16
+      - expr: >-
+          round(100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))), 0.01)
+        eval_time: 5m15s
+        exp_samples:
+          - labels: '{}'
+            value: 6.67
+      - expr: >-
+          round(max_over_time((100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))))[1m:15s]), 0.01)
+        eval_time: 5m30s
+        exp_samples:
+          - labels: '{}'
+            value: 54
+      - expr: >-
+          round(max_over_time((100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))))[5m:15s]), 0.01)
+        eval_time: 7m
+        exp_samples:
+          - labels: '{}'
+            value: 54
+      - expr: >-
+          max(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))
+        eval_time: 5m7s
+        exp_samples:
+          - labels: '{}'
+            value: 300
+      - expr: >-
+          100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])))
+        eval_time: 7m
+        exp_samples: []
+      - expr: >-
+          max(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m]))
+        eval_time: 7m
+        exp_samples:
+          - labels: '{}'
+            value: 315
