@@ -167,6 +167,7 @@ private fun Dashboard(
         }
         item(key = "CPU") { CpuCard(state.cpu) }
         item(key = "RAM") { RamCard(state.ram) }
+        item(key = "Disk") { DiskCard(state.disk) }
         state.snapshot?.let { snapshot ->
             items(snapshot.metrics, key = { it.name }) { metric ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
@@ -396,12 +397,82 @@ private fun RamReadings(state: RamState, hasReading: Boolean) {
     if (GrafanaQueryPart.RAM_LATEST in state.failed) {
         Text("Latest utilisation query failed", color = MaterialTheme.colorScheme.error)
     }
+    CapacityValues("Total" to data.totalGiB, "Available" to data.availableGiB, "Effective used" to data.effectiveUsedGiB)
+    if (GrafanaQueryPart.RAM_TOTAL in state.failed || GrafanaQueryPart.RAM_AVAILABLE in state.failed) {
+        Text("RAM capacity query failed", color = MaterialTheme.colorScheme.error)
+    } else if (hasReading && data.total != null && data.available != null && data.effectiveUsedGiB == null) {
+        Text("Total and available readings could not be combined.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun DiskCard(state: DiskState) {
+    val data = state.data
+    val history = state.history
+    val hasHistory = history?.points?.any { it.value != null } == true
+    val hasReading = data.total != null || data.available != null
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Root filesystem (/)", style = MaterialTheme.typography.titleLarge)
+            Text("/dev/sda1 · ext4", style = MaterialTheme.typography.bodySmall)
+            LiveMetricStatus("disk", state.loading, state.updatedAt, state.error, hasReading || hasHistory)
+            DiskReadings(state)
+            LastSuccessfulUpdate(state.updatedAt)
+            if (history != null) {
+                Text("Disk utilisation history", style = MaterialTheme.typography.titleMedium)
+                Text("Requested step · ${history.step.seconds} s", style = MaterialTheme.typography.bodySmall)
+                if (state.failed.any { it in diskHistoryQueries }) {
+                    Text("Disk history query incomplete", color = MaterialTheme.colorScheme.error)
+                } else if (!hasHistory) {
+                    Text("No disk measurements in this time range.")
+                } else {
+                    MetricChart(
+                        Metric("Disk", MetricUnit.PERCENT, listOf(MetricSeries("Utilisation", history.points))),
+                        history.from, history.to, gapAfterMillis = history.step.toMillis() * 3 / 2,
+                        showLatestValue = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DiskReadings(state: DiskState) {
+    val data = state.data
+    val utilisation = data.utilisation
+    val now = rememberReadingTime(data.total, data.free, data.available)
+    Text("Latest disk utilisation", style = MaterialTheme.typography.titleMedium)
+    Text(
+        formatValue(utilisation?.value, MetricUnit.PERCENT),
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.headlineLarge,
+    )
+    val reading = utilisation ?: data.total ?: data.available
+    if (reading != null) SampleAge(reading, now)
+    if (listOfNotNull(data.total, data.free, data.available).any { it.isStale(now) }) {
+        Text("Stale reading", color = MaterialTheme.colorScheme.error)
+    }
+    CapacityValues("Total" to data.totalGiB, "Used" to data.usedGiB, "Available" to data.availableGiB)
+    if (state.failed.any { it in diskCapacityQueries }) {
+        Text("Disk capacity query incomplete", color = MaterialTheme.colorScheme.error)
+    } else if (data.total != null && data.free != null && data.available != null && utilisation == null) {
+        Text("Disk readings could not be combined.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+private val diskHistoryQueries = setOf(
+    GrafanaQueryPart.DISK_SIZE_HISTORY, GrafanaQueryPart.DISK_FREE_HISTORY, GrafanaQueryPart.DISK_AVAILABLE_HISTORY,
+)
+
+private val diskCapacityQueries = setOf(
+    GrafanaQueryPart.DISK_SIZE, GrafanaQueryPart.DISK_FREE, GrafanaQueryPart.DISK_AVAILABLE,
+)
+
+@Composable
+private fun CapacityValues(vararg values: Pair<String, Double?>) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-        listOf(
-            "Total" to data.totalGiB,
-            "Available" to data.availableGiB,
-            "Effective used" to data.effectiveUsedGiB,
-        ).forEach { (label, gib) ->
+        values.forEach { (label, gib) ->
             Column {
                 Text(label, style = MaterialTheme.typography.bodyMedium)
                 Text(
@@ -411,11 +482,6 @@ private fun RamReadings(state: RamState, hasReading: Boolean) {
                 )
             }
         }
-    }
-    if (GrafanaQueryPart.RAM_TOTAL in state.failed || GrafanaQueryPart.RAM_AVAILABLE in state.failed) {
-        Text("RAM capacity query failed", color = MaterialTheme.colorScheme.error)
-    } else if (hasReading && data.total != null && data.available != null && data.effectiveUsedGiB == null) {
-        Text("Total and available readings could not be combined.", style = MaterialTheme.typography.bodySmall)
     }
 }
 

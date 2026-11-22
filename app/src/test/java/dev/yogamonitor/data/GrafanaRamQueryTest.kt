@@ -100,8 +100,8 @@ class GrafanaRamQueryTest {
             "B" to instant("25"), "G" to """{"status":400,"error":"fixture"}""", "H" to """{"frames":[{}]}""",
         )
         assertEquals(setOf(GrafanaQueryPart.RAM_LATEST, GrafanaQueryPart.RAM_TOTAL), result.failed)
-        assertTrue(result.allReturnedFailed(isRam = true))
-        assertFalse(result.allReturnedFailed(isRam = false))
+        assertTrue(result.allReturnedFailed(MetricGroup.RAM))
+        assertFalse(result.allReturnedFailed(MetricGroup.CPU))
         assertEquals(25.0, result.cpu.latest?.value)
         assertNull(result.ram.utilisation)
         assertEquals(

@@ -44,7 +44,6 @@ class SampleMetricsRepository(
             from = start,
             to = end,
             metrics = listOf(
-                Metric("Disk", MetricUnit.PERCENT, listOf(series("Root filesystem used", 69.0, 1.5, 1.5))),
                 Metric(
                     "Network", MetricUnit.MEGABITS_PER_SECOND,
                     listOf(series("Receive", 14.0, 12.0, 1.8), series("Transmit", 6.0, 5.0, 2.5)),

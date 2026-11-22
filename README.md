@@ -1,6 +1,6 @@
 # Yoga Monitor Android
 
-A native Android companion for a self-hosted Grafana OSS instance on Yoga. Version 0.2.0 shows live CPU and RAM utilisation. Root filesystem, network and Docker panels are labeled **Sample data** and work offline.
+A native Android companion for a self-hosted Grafana OSS instance on Yoga. Version 0.3.0 shows live CPU, RAM and root filesystem utilisation. The network and Docker panels are labeled **Sample data** and work offline.
 
 Choose a history range from 15 minutes to 24 hours. The default refresh interval is 15 seconds. Existing saved intervals are kept and can be changed in Settings. The dashboard loads on entry and when the range changes. Automatic refresh waits for the current request to finish before starting the interval and runs only while the dashboard is visible and the activity is resumed.
 
@@ -28,7 +28,7 @@ Android Keystore protects the AES-GCM key used to encrypt the saved token. The a
 
 ## Live CPU
 
-The app batches CPU and RAM queries through `POST /api/ds/query` using the saved credentials and mTLS client. **Latest CPU utilisation** uses `irate(...[1m])`, which calculates the idle rate from the latest two samples per core before averaging across cores. **5-minute average** uses `rate(...[5m])` and stays separate. Both use Yoga's fixed Prometheus data source and Node Exporter filters. [Grafana Data Source API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/data_source/) · [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
+The app batches CPU, RAM and disk queries through `POST /api/ds/query` using the saved credentials and mTLS client. **Latest CPU utilisation** uses `irate(...[1m])`, which calculates the idle rate from the latest two samples per core before averaging across cores. **5-minute average** uses `rate(...[5m])` and stays separate. Both use Yoga's fixed Prometheus data source and Node Exporter filters. [Grafana Data Source API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/data_source/) · [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
 
 | History | Requested minimum step | Plotted value |
 | --- | --- | --- |
@@ -47,4 +47,10 @@ Sample age comes from the newest raw Prometheus sample among the cores contribut
 
 The RAM chart follows the dashboard range and the requested steps in the table above. It plots RAM utilisation at each evaluation, including on the longer ranges. Missing points appear as gaps. Effective used requires compatible total and available readings at the same evaluation time. A sample age is available when the two raw metrics have a matching scrape timestamp. The panel uses the same 45-second stale threshold, last-successful-update timestamp and previous-data labels as CPU.
 
-JUnit covers query construction, data-frame parsing, byte conversion, missing values, partial failures and the shared mTLS transport. To verify CPU expressions with synthetic scrapes, run `promtool test rules app/src/test/resources/promql/yoga-cpu.yml`. The v0.2.0 RAM panel was verified against Grafana on a physical Android phone. The CPU panel was also smoke-tested after the refactor. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
+## Live disk
+
+**Root filesystem (/)** monitors Yoga's ext4 filesystem on `/dev/sda1`. Node Exporter provides filesystem size, free and available bytes. The panel shows **Total**, **Used** (`Size − Free`) and **Available** (`Avail`) in GiB (1 GiB = 2³⁰ bytes). Utilisation is `100 × Used / (Used + Available)`, displayed as a decimal percentage. ext4 reserved blocks account for the difference between total capacity and the sum of used and available space. [GNU Coreutils on reserved filesystem blocks](https://www.gnu.org/software/coreutils/faq/coreutils-faq.html)
+
+The disk chart follows the dashboard range and the requested steps in the CPU table. It uses the same calculation at each evaluation. The app validates filesystem labels and combines values only at matching evaluation times. Missing or incompatible chart inputs leave gaps. When all three gauges share a raw scrape timestamp, the panel can show its age and flag it as stale at 45 seconds. A partial disk query error leaves valid CPU and RAM results available.
+
+JUnit covers query construction, data-frame parsing, byte conversion, missing values, partial failures and the shared mTLS transport. To verify CPU expressions with synthetic scrapes, run `promtool test rules app/src/test/resources/promql/yoga-cpu.yml`. The v0.3.0 disk readings were verified against Grafana on a physical Android phone. CPU and RAM were also smoke-tested. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
