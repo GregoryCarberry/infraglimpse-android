@@ -1,11 +1,14 @@
 package dev.yogamonitor.ui
 
 import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.yogamonitor.data.ClientIdentity
 import dev.yogamonitor.data.ConnectionResult
 import dev.yogamonitor.data.DiskData
+import dev.yogamonitor.data.DockerInventoryStatus
+import dev.yogamonitor.data.DockerSnapshot
+import dev.yogamonitor.data.DockerSnapshotView
 import dev.yogamonitor.data.MetricGroup
 import dev.yogamonitor.data.GrafanaQueryPart
 import dev.yogamonitor.data.GrafanaDashboardResult
@@ -13,18 +16,18 @@ import dev.yogamonitor.data.MetricReading
 import dev.yogamonitor.data.RamData
 import dev.yogamonitor.data.GrafanaClient
 import dev.yogamonitor.data.GrafanaDashboardQuery
+import dev.yogamonitor.data.GrafanaDockerQuery
+import dev.yogamonitor.data.GrafanaDockerResult
+import dev.yogamonitor.data.MonitorSettingsStore
 import dev.yogamonitor.data.RefreshInterval
 import dev.yogamonitor.data.Settings
 import dev.yogamonitor.data.SettingsStore
 import dev.yogamonitor.data.isGrafanaToken
 import dev.yogamonitor.data.loadKeyChainIdentity
 import dev.yogamonitor.data.parseGrafanaUrl
-import dev.yogamonitor.metrics.DashboardSnapshot
 import dev.yogamonitor.metrics.HistoryRange
 import dev.yogamonitor.metrics.MetricPoint
 import dev.yogamonitor.metrics.MetricSeries
-import dev.yogamonitor.metrics.MetricsRepository
-import dev.yogamonitor.metrics.SampleMetricsRepository
 import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.ProviderException
@@ -32,12 +35,18 @@ import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateNotYetValidException
 import java.time.Duration
 import java.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 
 internal class CertificateSelection(val url: HttpUrl, val currentAlias: String?)
@@ -95,24 +104,78 @@ internal data class NetworkState(
     val error: String? = null,
 )
 
+internal data class DockerState(
+    private val result: GrafanaDockerResult? = null,
+    private val lastSuccessfulInventory: DockerSnapshot? = null,
+    val lastSuccessfulInventoryAt: Instant? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+) {
+    fun inventoryStatus(now: Instant): DockerInventoryStatus? = when (val attempt = result) {
+        is GrafanaDockerResult.Data -> attempt.snapshot.inventoryStatus(now)
+        is GrafanaDockerResult.Failure -> attempt.inventoryStatus
+        null -> DockerInventoryStatus.UNAVAILABLE.takeIf { error != null }
+    }
+
+    // Project from source timestamps whenever consumed, including after a pause in refreshes.
+    fun view(now: Instant): DockerSnapshotView? {
+        val status = inventoryStatus(now) ?: return null
+        val latest = (result as? GrafanaDockerResult.Data)?.view(now)
+        val inventoryUnavailable = status == DockerInventoryStatus.UNAVAILABLE ||
+            status == DockerInventoryStatus.INCOMPLETE || status == DockerInventoryStatus.UNVERIFIED
+        if (latest != null && (!inventoryUnavailable || latest.containers.isNotEmpty())) return latest
+        return lastSuccessfulInventory?.view(now, retained = true)?.copy(
+            inventoryStatus = status, issues = latest?.issues.orEmpty(), resourceFailure = latest?.resourceFailure,
+        ) ?: latest
+    }
+
+    fun updated(result: GrafanaDockerResult, now: Instant, error: String?): DockerState {
+        val snapshot = (result as? GrafanaDockerResult.Data)?.snapshot
+        val latest = snapshot?.retainFailedResources(lastSuccessfulInventory)
+        val successful = latest?.takeIf { it.inventoryStatus(now) == DockerInventoryStatus.FRESH }
+        return DockerState(
+            result = latest?.let { GrafanaDockerResult.Data(it) } ?: result,
+            lastSuccessfulInventory = successful ?: lastSuccessfulInventory,
+            lastSuccessfulInventoryAt = if (successful == null) lastSuccessfulInventoryAt else now,
+            error = error,
+        )
+    }
+
+    fun inaccessible(message: String) = copy(result = null, loading = false, error = message)
+}
+
 internal data class MonitorState(
     val settings: Settings,
     val range: HistoryRange = HistoryRange.ONE_HOUR,
-    val snapshot: DashboardSnapshot? = null,
     val cpu: CpuState = CpuState(),
     val ram: RamState = RamState(),
     val disk: DiskState = DiskState(),
     val network: NetworkState = NetworkState(),
+    val docker: DockerState = DockerState(),
     val credentialsRevision: Int = 0,
     val busy: Boolean = false,
     val message: String? = null,
 )
 
-internal class MonitorViewModel(application: Application) : AndroidViewModel(application) {
-    private val store = SettingsStore(application)
-    private val grafana = GrafanaClient()
+internal const val DOCKER_REFRESH_BUDGET_MILLIS = 11_000L
+
+internal class MonitorViewModel(
+    private val store: MonitorSettingsStore,
+    private val grafana: GrafanaClient,
+    private val loadIdentity: suspend (String) -> ClientIdentity?,
+    private val now: () -> Instant,
+    scope: CoroutineScope,
+    private val dockerRefreshBudgetMillis: Long = DOCKER_REFRESH_BUDGET_MILLIS,
+) : ViewModel(scope) {
+    constructor(application: Application) : this(
+        SettingsStore(application),
+        GrafanaClient(),
+        { alias -> loadKeyChainIdentity(application, alias) },
+        Instant::now,
+        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+    )
+
     private val grafanaRequest = Mutex()
-    private val metrics: MetricsRepository = SampleMetricsRepository()
     private var pendingSelection: CertificateSelection? = null
     private val mutableState = MutableStateFlow(MonitorState(store.read()))
     val state = mutableState.asStateFlow()
@@ -121,7 +184,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         mutableState.update {
             if (it.range == range) it
             else it.copy(
-                range = range, snapshot = null,
+                range = range,
                 cpu = it.cpu.copy(history = null), ram = it.ram.copy(history = null),
                 disk = it.disk.copy(history = null), network = it.network.copy(history = null),
             )
@@ -130,17 +193,18 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
 
     suspend fun refresh(range: HistoryRange) = grafanaRequest.withLock {
         if (state.value.range != range) return@withLock
-        val snapshot = metrics.load(range)
-        val revision = state.value.credentialsRevision
-        val previousCpu = state.value.cpu
-        val previousRam = state.value.ram
-        val previousDisk = state.value.disk
-        val previousNetwork = state.value.network
+        val startingState = state.value
+        val revision = startingState.credentialsRevision
+        val previousCpu = startingState.cpu
+        val previousRam = startingState.ram
+        val previousDisk = startingState.disk
+        val previousNetwork = startingState.network
+        val previousDocker = startingState.docker
         mutableState.update {
             it.copy(
-                snapshot = snapshot, cpu = previousCpu.copy(loading = true),
+                cpu = previousCpu.copy(loading = true),
                 ram = previousRam.copy(loading = true), disk = previousDisk.copy(loading = true),
-                network = previousNetwork.copy(loading = true),
+                network = previousNetwork.copy(loading = true), docker = previousDocker.copy(loading = true),
             )
         }
         data class LivePanels(val cpu: CpuState, val ram: RamState, val disk: DiskState, val network: NetworkState)
@@ -152,70 +216,117 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
             previousNetwork.copy(loading = false, error = message),
         )
 
-        val (cpu, ram, disk, network) = withSettingsErrors(onError = ::failed) {
-            val saved = loadGrafanaCredentials()
-            val query = GrafanaDashboardQuery(range, Instant.now())
-            when (val result = grafana.queryDashboard(saved.url, saved.token, saved.identity, query)) {
-                is GrafanaDashboardResult.Data -> {
-                    val updatedAt = Instant.now()
-                    val cpu = if (result.allReturnedFailed(MetricGroup.CPU)) {
-                        previousCpu.copy(loading = false, error = "Grafana could not run the CPU queries.")
-                    } else {
-                        CpuState(
-                            history = MetricHistory(query.from, query.to, query.step, query.peakBucket, result.cpu.points),
-                            latest = result.cpu.latest,
-                            average = result.cpu.average,
-                            updatedAt = updatedAt,
-                            failed = result.failed,
-                        )
-                    }
-                    val ram = if (result.allReturnedFailed(MetricGroup.RAM)) {
-                        previousRam.copy(loading = false, error = "Grafana could not run the RAM queries.")
-                    } else {
-                        RamState(
-                            history = MetricHistory(query.from, query.to, query.step, null, result.ram.points),
-                            data = result.ram,
-                            updatedAt = updatedAt,
-                            failed = result.failed,
-                        )
-                    }
-                    val disk = if (result.allReturnedFailed(MetricGroup.DISK)) {
-                        previousDisk.copy(loading = false, error = "Grafana could not run the disk queries.")
-                    } else {
-                        DiskState(
-                            history = MetricHistory(query.from, query.to, query.step, null, result.disk.points),
-                            data = result.disk,
-                            updatedAt = updatedAt,
-                            failed = result.failed,
-                        )
-                    }
-                    val network = if (result.allReturnedFailed(MetricGroup.NETWORK)) {
-                        previousNetwork.copy(loading = false, error = "Grafana could not run the network queries.")
-                    } else {
-                        NetworkState(
-                            history = NetworkHistory(
-                                query.from, query.to, query.step,
-                                listOf(
-                                    MetricSeries("RX", result.network.rx.points),
-                                    MetricSeries("TX", result.network.tx.points),
-                                ),
-                            ),
-                            rx = result.network.rx.latest,
-                            tx = result.network.tx.latest,
-                            updatedAt = updatedAt,
-                            failed = result.failed,
-                        )
-                    }
-                    LivePanels(cpu, ram, disk, network)
-                }
-                is GrafanaDashboardResult.Failure -> failed(result.reason.failureMessage())
+        fun applyLivePanels(panels: LivePanels) {
+            mutableState.update {
+                if (it.range != range || it.credentialsRevision != revision) it else
+                    it.copy(cpu = panels.cpu, ram = panels.ram, disk = panels.disk, network = panels.network)
             }
         }
-        mutableState.update {
-            if (it.range == range && it.credentialsRevision == revision) {
-                it.copy(cpu = cpu, ram = ram, disk = disk, network = network)
-            } else {
-                it
+
+        fun applyDocker(docker: DockerState) {
+            mutableState.update {
+                if (it.credentialsRevision != revision) it else it.copy(docker = docker)
+            }
+        }
+
+        try {
+            val saved = withSettingsErrors(onError = { message ->
+                applyLivePanels(failed(message))
+                applyDocker(previousDocker.inaccessible(message))
+                null
+            }) { loadGrafanaCredentials() }
+            currentCoroutineContext().ensureActive()
+            if (saved == null || state.value.credentialsRevision != revision) return@withLock
+
+            val panels = withSettingsErrors(onError = ::failed) {
+                val query = GrafanaDashboardQuery(range, now())
+                when (val result = grafana.queryDashboard(saved.url, saved.token, saved.identity, query)) {
+                    is GrafanaDashboardResult.Data -> {
+                        val updatedAt = now()
+                        val cpu = if (result.allReturnedFailed(MetricGroup.CPU)) {
+                            previousCpu.copy(loading = false, error = "Grafana could not run the CPU queries.")
+                        } else {
+                            CpuState(
+                                history = MetricHistory(query.from, query.to, query.step, query.peakBucket, result.cpu.points),
+                                latest = result.cpu.latest,
+                                average = result.cpu.average,
+                                updatedAt = updatedAt,
+                                failed = result.failed,
+                            )
+                        }
+                        val ram = if (result.allReturnedFailed(MetricGroup.RAM)) {
+                            previousRam.copy(loading = false, error = "Grafana could not run the RAM queries.")
+                        } else {
+                            RamState(
+                                history = MetricHistory(query.from, query.to, query.step, null, result.ram.points),
+                                data = result.ram,
+                                updatedAt = updatedAt,
+                                failed = result.failed,
+                            )
+                        }
+                        val disk = if (result.allReturnedFailed(MetricGroup.DISK)) {
+                            previousDisk.copy(loading = false, error = "Grafana could not run the disk queries.")
+                        } else {
+                            DiskState(
+                                history = MetricHistory(query.from, query.to, query.step, null, result.disk.points),
+                                data = result.disk,
+                                updatedAt = updatedAt,
+                                failed = result.failed,
+                            )
+                        }
+                        val network = if (result.allReturnedFailed(MetricGroup.NETWORK)) {
+                            previousNetwork.copy(loading = false, error = "Grafana could not run the network queries.")
+                        } else {
+                            NetworkState(
+                                history = NetworkHistory(
+                                    query.from, query.to, query.step,
+                                    listOf(
+                                        MetricSeries("RX", result.network.rx.points),
+                                        MetricSeries("TX", result.network.tx.points),
+                                    ),
+                                ),
+                                rx = result.network.rx.latest,
+                                tx = result.network.tx.latest,
+                                updatedAt = updatedAt,
+                                failed = result.failed,
+                            )
+                        }
+                        LivePanels(cpu, ram, disk, network)
+                    }
+                    is GrafanaDashboardResult.Failure -> failed(result.reason.failureMessage())
+                }
+            }
+            currentCoroutineContext().ensureActive()
+            applyLivePanels(panels)
+            if (state.value.credentialsRevision != revision) return@withLock
+
+            val docker = withSettingsErrors(onError = previousDocker::inaccessible) {
+                val result = withTimeoutOrNull(dockerRefreshBudgetMillis) {
+                    grafana.queryDocker(saved.url, saved.token, saved.identity, GrafanaDockerQuery(now())) {
+                        state.value.credentialsRevision == revision
+                    }
+                } ?: return@withSettingsErrors previousDocker.inaccessible("Docker refresh timed out.")
+                val completedAt = now()
+                val error = when (result) {
+                    is GrafanaDockerResult.Failure -> result.reason.failureMessage()
+                    is GrafanaDockerResult.Data -> result.snapshot.resourceFailure?.failureMessage()
+                        ?: when (result.snapshot.inventoryStatus(completedAt)) {
+                            DockerInventoryStatus.UNAVAILABLE -> "Grafana could not load Docker inventory."
+                            DockerInventoryStatus.INCOMPLETE -> "Grafana returned incomplete Docker inventory."
+                            else -> null
+                        }
+                }
+                previousDocker.updated(result, completedAt, error)
+            }
+            currentCoroutineContext().ensureActive()
+            applyDocker(docker)
+        } finally {
+            mutableState.update {
+                if (it.credentialsRevision != revision) it else it.copy(
+                    cpu = it.cpu.copy(loading = false), ram = it.ram.copy(loading = false),
+                    disk = it.disk.copy(loading = false), network = it.network.copy(loading = false),
+                    docker = it.docker.copy(loading = false),
+                )
             }
         }
     }
@@ -260,7 +371,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         val token = store.tokenFor(url.toString())
             ?: throw GrafanaSettingsException("Save a Grafana Viewer token in Settings to load live metrics.")
         val identity = store.certificateAliasFor(url.toString())?.let { alias ->
-            loadKeyChainIdentity(getApplication(), alias) ?: throw GrafanaSettingsException(CERTIFICATE_UNAVAILABLE)
+            loadIdentity(alias) ?: throw GrafanaSettingsException(CERTIFICATE_UNAVAILABLE)
         }
         return SavedGrafanaCredentials(url, token, identity)
     }
@@ -306,7 +417,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
             return
         }
         settingsAction {
-            loadKeyChainIdentity(getApplication(), alias) ?: return@settingsAction CERTIFICATE_UNAVAILABLE
+            loadIdentity(alias) ?: return@settingsAction CERTIFICATE_UNAVAILABLE
             store.saveCertificateAlias(selection.url.toString(), alias)
             clearLiveMetrics()
             "Client certificate saved."
@@ -335,7 +446,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     private fun clearLiveMetrics() {
         mutableState.update {
             it.copy(
-                cpu = CpuState(), ram = RamState(), disk = DiskState(), network = NetworkState(),
+                cpu = CpuState(), ram = RamState(), disk = DiskState(), network = NetworkState(), docker = DockerState(),
                 credentialsRevision = it.credentialsRevision + 1,
             )
         }

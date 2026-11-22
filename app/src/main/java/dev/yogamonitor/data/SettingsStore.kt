@@ -27,10 +27,18 @@ internal data class Settings(
     val hasClientCertificate: Boolean = false,
 )
 
-internal class SettingsStore(context: Context) {
+internal interface MonitorSettingsStore {
+    fun read(): Settings
+    suspend fun save(url: String, refresh: RefreshInterval, replacement: String?, remove: Boolean)
+    fun certificateAliasFor(url: String): String?
+    suspend fun saveCertificateAlias(url: String, alias: String?)
+    suspend fun tokenFor(url: String): String?
+}
+
+internal class SettingsStore(context: Context) : MonitorSettingsStore {
     private val prefs = context.getSharedPreferences("monitor", Context.MODE_PRIVATE)
 
-    fun read(): Settings = Settings(
+    override fun read(): Settings = Settings(
         baseUrl = prefs.getString("base_url", "").orEmpty(),
         refresh = RefreshInterval.entries.firstOrNull { it.name == prefs.getString("refresh", null) }
             ?: RefreshInterval.FIFTEEN_SECONDS,
@@ -38,7 +46,7 @@ internal class SettingsStore(context: Context) {
         hasClientCertificate = prefs.contains("client_certificate_alias"),
     )
 
-    suspend fun save(url: String, refresh: RefreshInterval, replacement: String?, remove: Boolean) =
+    override suspend fun save(url: String, refresh: RefreshInterval, replacement: String?, remove: Boolean) =
         withContext(Dispatchers.IO) {
             val edit = prefs.edit().putString("base_url", url).putString("refresh", refresh.name)
             val urlChanged = read().baseUrl != url
@@ -50,16 +58,16 @@ internal class SettingsStore(context: Context) {
             if (!edit.commit()) throw IOException("Settings write failed")
         }
 
-    fun certificateAliasFor(url: String): String? =
+    override fun certificateAliasFor(url: String): String? =
         if (read().baseUrl == url) prefs.getString("client_certificate_alias", null) else null
 
-    suspend fun saveCertificateAlias(url: String, alias: String?) = withContext(Dispatchers.IO) {
+    override suspend fun saveCertificateAlias(url: String, alias: String?) = withContext(Dispatchers.IO) {
         if (read().baseUrl != url) throw IOException("Grafana URL changed")
         val edit = prefs.edit().putString("client_certificate_alias", alias)
         if (!edit.commit()) throw IOException("Certificate selection write failed")
     }
 
-    suspend fun tokenFor(url: String): String? = withContext(Dispatchers.IO) {
+    override suspend fun tokenFor(url: String): String? = withContext(Dispatchers.IO) {
         if (read().baseUrl != url) return@withContext null
         val encoded = prefs.getString("token", null) ?: return@withContext null
         val bytes = Base64.decode(encoded, Base64.NO_WRAP)

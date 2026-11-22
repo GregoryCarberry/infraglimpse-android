@@ -10,6 +10,7 @@ Yoga has a Grafana HTTPS hostname protected by Cloudflare mTLS. The installed ph
 4. Tap **Test saved connection**. A successful check shows **Client certificate and Grafana API access verified**. Close and reopen the app and repeat the check to verify that the selection persists.
 5. Return to the dashboard, select **15 min** and set refresh to **15 sec** if the app already has a saved interval. Check that the latest utilisation responds to a brief CPU spike and the five-minute average changes more slowly. Check the sample age, then switch to a longer range to see the labeled peak buckets.
 6. Compare the RAM percentage with Grafana Explore. Check the total, available and effective used readings in GiB, then change the range and confirm the RAM chart follows it.
+7. On the Docker card, compare a running container's CPU percentage per core and memory working set in MiB with the corresponding Grafana readings. Change the history range and check that Docker still shows a current snapshot. After a brief network interruption, check that retained readings are labelled as previous data and that live readings return once the connection recovers.
 
 The app checks `GET /api/org/` so a successful connection includes an authenticated Grafana API response. A successful health check in a browser only verifies access to the health endpoint. [Grafana Organization API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/org/)
 
@@ -24,3 +25,5 @@ If the app reports that TLS did not use the selected certificate, confirm the sa
 ## Verification limits
 
 The native connection check and live CPU, RAM and disk panels were verified on a physical Android phone in prior releases. For v0.4.0, compare **Incoming (RX)** and **Outgoing (TX)** with the matching two-minute Grafana queries for `enp3s0` at the same evaluation time. Change the dashboard range and verify both history lines. Phone verification passed: RX/TX traffic and history closely followed Grafana during a qBittorrent download and NAS transfer. Network history range switching and CPU/RAM/disk regression checks also passed.
+
+During v0.5.0 development, the Docker card was verified on a physical Android phone with 15 live containers. Readings were comparable to Grafana, and refresh, range switching, background/resume and connection-loss recovery were checked.

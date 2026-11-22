@@ -1,0 +1,181 @@
+package dev.yogamonitor.ui
+
+import dev.yogamonitor.data.ConnectionResult
+import dev.yogamonitor.data.DockerContainerObservation
+import dev.yogamonitor.data.DockerContainerState
+import dev.yogamonitor.data.DockerExporterAvailability
+import dev.yogamonitor.data.DockerInventorySelection
+import dev.yogamonitor.data.DockerQueryIssue
+import dev.yogamonitor.data.DockerQueryPart
+import dev.yogamonitor.data.DockerResourceReading
+import dev.yogamonitor.data.DockerSnapshot
+import dev.yogamonitor.data.GrafanaDockerResult
+import java.time.Instant
+import java.util.Locale
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DockerPanelPresentationTest {
+    private val now = Instant.parse("2026-01-02T12:00:00Z")
+    private val web = DockerContainerObservation(
+        "b", "web", DockerContainerState.RUNNING,
+        cpu = DockerResourceReading(142.5, now),
+        memory = DockerResourceReading(38.2, now),
+    )
+    private val database = DockerContainerObservation("a", "Database", DockerContainerState.STOPPED)
+
+    @Test
+    fun freshInventoryShowsAlphabeticalRowsCountsAndResourceUnits() {
+        val updatedAt = now.minusSeconds(30)
+        val panel = present(state(snapshot(web, database, lastInventoryAt = updatedAt)))
+        assertEquals("Inventory current", panel.status)
+        assertFalse(panel.statusIsWarning)
+        assertEquals("2 known · 2 displayed", panel.counts)
+        assertEquals("1 running · 1 stopped", panel.stateCounts)
+        assertEquals(updatedAt, panel.inventorySourceUpdatedAt)
+        assertEquals(now, panel.lastSuccessfulInventoryAt)
+        assertEquals(listOf("Database", "web"), panel.rows.map { it.name })
+        val (db, running) = panel.rows
+        assertEquals("Stopped", db.state)
+        assertEquals(DockerPanelReading("—", "Unavailable"), db.cpu)
+        assertEquals(DockerPanelReading("—", "Unavailable"), db.memory)
+        assertEquals("Running", running.state)
+        assertEquals(DockerPanelReading("142.5%", null), running.cpu)
+        assertEquals(DockerPanelReading("38.2 MiB", null), running.memory)
+    }
+
+    @Test
+    fun initialLoadingDoesNotLookLikeAnEmptyInventoryAndRefreshKeepsRows() {
+        val initial = present(DockerState(loading = true))
+        assertEquals("Loading Docker…", initial.loading)
+        assertNull(initial.counts)
+        assertNull(initial.emptyMessage)
+        val refreshing = present(state(snapshot(web)).copy(loading = true))
+        assertEquals("Refreshing Docker…", refreshing.loading)
+        assertEquals("Inventory current", refreshing.status)
+        assertEquals(1, refreshing.rows.size)
+    }
+
+    @Test
+    fun successfulEmptyInventoryIsDistinctFromFailedAndMalformedInventory() {
+        val empty = present(state(snapshot()))
+        assertEquals("Inventory current", empty.status)
+        assertEquals("0 known · 0 displayed", empty.counts)
+        assertEquals("0 running · 0 stopped", empty.stateCounts)
+        assertEquals("No containers in the current inventory.", empty.emptyMessage)
+        val failed = present(DockerState().inaccessible("Grafana unavailable."))
+        assertEquals("Inventory unavailable", failed.status)
+        assertEquals("Grafana unavailable.", failed.error)
+        assertNull(failed.emptyMessage)
+        val malformed = present(state(snapshot(knownTotal = null, selection = DockerInventorySelection.UNKNOWN)))
+        assertEquals("Inventory incomplete", malformed.status)
+        assertEquals("Total unknown · 0 displayed", malformed.counts)
+        assertNull(malformed.emptyMessage)
+    }
+
+    @Test
+    fun cAdvisorReadingsAndInventoryBecomeStaleAtSeparateBoundaries() {
+        val docker = state(snapshot(web))
+        val current = present(docker, now.plusSeconds(90).minusMillis(1))
+        assertNull(current.rows.single().cpu.status)
+        val staleReadings = present(docker, now.plusSeconds(90))
+        assertEquals("Inventory current", staleReadings.status)
+        assertEquals("Running", staleReadings.rows.single().state)
+        assertEquals("Stale", staleReadings.rows.single().cpu.status)
+        assertEquals("Stale", staleReadings.rows.single().memory.status)
+        assertTrue(staleReadings.rows.single().cpu.statusIsWarning)
+        assertTrue(staleReadings.rows.single().memory.statusIsWarning)
+        val staleInventory = present(docker, now.plusSeconds(180))
+        assertEquals("Inventory stale", staleInventory.status)
+        assertTrue(staleInventory.statusIsWarning)
+        assertEquals("1 last known · 1 displayed", staleInventory.counts)
+        assertNull(staleInventory.stateCounts)
+        assertEquals("Running · last observed", staleInventory.rows.single().state)
+    }
+
+    @Test
+    fun retainedDataShowsPreviousLabelsAndContinuesAging() {
+        val failed = state(snapshot(web, database)).updated(
+            GrafanaDockerResult.Failure(ConnectionResult.NETWORK_ERROR), now.plusSeconds(1), "Could not reach Grafana.",
+        )
+        val panel = present(failed, now.plusSeconds(20))
+        assertEquals("Inventory unavailable · Previous data", panel.status)
+        assertTrue(panel.statusIsWarning)
+        assertEquals("2 last known · 2 displayed", panel.counts)
+        assertEquals(now, panel.lastSuccessfulInventoryAt)
+        assertNull(panel.stateCounts)
+        assertEquals("Stopped · last observed", panel.rows.first().state)
+        assertEquals(DockerPanelReading("142.5%", "Previous reading", statusIsWarning = true), panel.rows.last().cpu)
+        assertEquals("Previous · stale", present(failed, now.plusSeconds(90)).rows.last().cpu.status)
+    }
+
+    @Test
+    fun truncatedAndIncompleteInventoriesDoNotImplyGlobalStateTotals() {
+        val truncated = present(state(snapshot(web, knownTotal = 40, selection = DockerInventorySelection.TRUNCATED)))
+        assertEquals("40 known · 1 displayed", truncated.counts)
+        assertTrue("Container list truncated." in truncated.notices)
+        assertNull(truncated.stateCounts)
+        val incomplete = present(state(snapshot(web, knownTotal = null, selection = DockerInventorySelection.UNKNOWN)))
+        assertEquals("Inventory incomplete", incomplete.status)
+        assertEquals("Total unknown · 1 displayed", incomplete.counts)
+        assertEquals("Running · last observed", incomplete.rows.single().state)
+        assertNull(incomplete.stateCounts)
+        assertTrue("Grafana returned an incomplete or invalid inventory." in incomplete.notices)
+    }
+
+    @Test
+    fun partialQueryFailureKeepsUsableSiblingAndNeverFillsMissingValueWithZero() {
+        val panel = present(state(snapshot(
+            web.copy(cpu = null, memory = DockerResourceReading(0.0, now)),
+            issues = mapOf(DockerQueryPart.CPU to setOf(DockerQueryIssue.QUERY_ERROR)),
+        )))
+        assertEquals("Inventory current", panel.status)
+        assertTrue("CPU query failed." in panel.notices)
+        assertFalse("Memory query returned incomplete results." in panel.notices)
+        assertEquals(DockerPanelReading("—", "Unavailable"), panel.rows.single().cpu)
+        assertEquals(DockerPanelReading("0 MiB", null), panel.rows.single().memory)
+    }
+
+    @Test
+    fun unverifiedSourceTimeAndPreviousResourceHaveIndependentLabels() {
+        val panel = present(state(snapshot(
+            web.copy(cpu = DockerResourceReading(0.02, null), memory = DockerResourceReading(32.0, now, isRetained = true)),
+            issues = mapOf(DockerQueryPart.CPU_SAMPLE_TIME to setOf(DockerQueryIssue.MISSING_RESULT)),
+        )))
+        assertTrue("CPU source timestamps are incomplete." in panel.notices)
+        assertEquals(DockerPanelReading("<0.1%", "Source time unverified"), panel.rows.single().cpu)
+        assertEquals(DockerPanelReading("32 MiB", "Previous reading", statusIsWarning = true), panel.rows.single().memory)
+    }
+
+    @Test
+    fun unverifiedInventoryAndExporterCannotMakeObservedValuesLookCurrent() {
+        val unverifiedInventory = present(state(snapshot(web, lastInventoryAt = null)))
+        assertEquals("Inventory freshness unverified", unverifiedInventory.status)
+        assertEquals("Running · last observed", unverifiedInventory.rows.single().state)
+        assertEquals("Current reading unverified", unverifiedInventory.rows.single().cpu.status)
+        val clockMovedBack = present(state(snapshot(web)), now.minusSeconds(1))
+        assertEquals("Inventory freshness unverified", clockMovedBack.status)
+        assertNull(clockMovedBack.inventorySourceUpdatedAt)
+        assertNull(clockMovedBack.lastSuccessfulInventoryAt)
+        val exporterDown = present(state(snapshot(web, exporter = DockerExporterAvailability.DOWN)))
+        assertEquals("Running", exporterDown.rows.single().state)
+        assertEquals("Current reading unverified", exporterDown.rows.single().cpu.status)
+        assertTrue("cAdvisor is unavailable." in exporterDown.notices)
+    }
+
+    private fun present(state: DockerState, time: Instant = now) = dockerPanelPresentation(state, time, Locale.ROOT)
+
+    private fun state(snapshot: DockerSnapshot) = DockerState().updated(GrafanaDockerResult.Data(snapshot), now, null)
+
+    private fun snapshot(
+        vararg rows: DockerContainerObservation,
+        knownTotal: Int? = rows.size,
+        selection: DockerInventorySelection = DockerInventorySelection.COMPLETE,
+        issues: Map<DockerQueryPart, Set<DockerQueryIssue>> = emptyMap(),
+        lastInventoryAt: Instant? = now,
+        exporter: DockerExporterAvailability = DockerExporterAvailability.UP,
+    ) = DockerSnapshot(now, lastInventoryAt, exporter, now, rows.toList(), knownTotal, selection, issues)
+}
