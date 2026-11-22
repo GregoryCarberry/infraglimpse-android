@@ -13,6 +13,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -78,6 +80,53 @@ internal class GrafanaClient(
         val result = parseDashboardResponse(body, query)
         if (status == 200 || result is GrafanaDashboardResult.Data && result.failed.isNotEmpty()) result
         else GrafanaDashboardResult.Failure(ConnectionResult.QUERY_ERROR)
+    }
+
+    suspend fun queryDocker(
+        baseUrl: HttpUrl,
+        token: String,
+        identity: ClientIdentity?,
+        query: GrafanaDockerQuery,
+        previous: GrafanaDockerResult.Data? = null,
+        canQueryResources: () -> Boolean = { true },
+    ): GrafanaDockerResult {
+        val inventory = queryDockerPhase(baseUrl, token, identity, query.inventoryBody()) { body ->
+            parseDockerInventory(body, query)
+        }
+        val snapshot = when (inventory) {
+            is GrafanaDockerResult.Data -> inventory.snapshot
+            is GrafanaDockerResult.Failure -> return inventory.copy(previous = previous?.snapshot)
+        }
+        val ids = snapshot.runningIds
+        currentCoroutineContext().ensureActive()
+        if (ids.isEmpty() || !canQueryResources()) return inventory
+        return when (val resources = queryDockerPhase(
+            baseUrl, token, identity, query.resourceBody(ids), priorIssueParts = snapshot.issues.keys,
+        ) { body ->
+            parseDockerResources(body, query, snapshot)
+        }) {
+            is GrafanaDockerResult.Data -> resources
+            is GrafanaDockerResult.Failure -> GrafanaDockerResult.Data(snapshot.copy(resourceFailure = resources.reason))
+        }
+    }
+
+    private suspend fun queryDockerPhase(
+        baseUrl: HttpUrl,
+        token: String,
+        identity: ClientIdentity?,
+        request: RequestBody,
+        priorIssueParts: Set<DockerQueryPart> = emptySet(),
+        parse: (String) -> GrafanaDockerResult,
+    ): GrafanaDockerResult = execute(
+        baseUrl, token, identity, "api/ds/query", request, maxBytes = 262_144,
+        onFailure = { GrafanaDockerResult.Failure(it) },
+    ) { status, body ->
+        val result = parse(body)
+        if (status == 200 || result is GrafanaDockerResult.Data &&
+            result.snapshot.issues.any { (part, issues) ->
+                part !in priorIssueParts && DockerQueryIssue.QUERY_ERROR in issues
+            }
+        ) result else GrafanaDockerResult.Failure(ConnectionResult.QUERY_ERROR)
     }
 
     private suspend fun <T> execute(

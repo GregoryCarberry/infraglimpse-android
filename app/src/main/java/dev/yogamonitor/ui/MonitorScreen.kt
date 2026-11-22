@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -170,17 +169,7 @@ private fun Dashboard(
         item(key = "RAM") { RamCard(state.ram) }
         item(key = "Disk") { DiskCard(state.disk) }
         item(key = "Network") { NetworkCard(state.network) }
-        state.snapshot?.let { snapshot ->
-            items(snapshot.metrics, key = { it.name }) { metric ->
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(metric.name, style = MaterialTheme.typography.titleLarge)
-                        Text("Sample data", style = MaterialTheme.typography.labelMedium)
-                        MetricChart(metric, snapshot.from, snapshot.to)
-                    }
-                }
-            }
-        }
+        item(key = "Docker") { DockerCard(state.docker) }
     }
 }
 
@@ -311,7 +300,6 @@ private fun CpuCard(state: CpuState) {
                     else -> MetricChart(
                         Metric("CPU", MetricUnit.PERCENT, listOf(MetricSeries("Utilisation", history.points))),
                         history.from, history.to, gapAfterMillis = history.step.toMillis() * 3 / 2,
-                        showLatestValue = false,
                     )
                 }
             }
@@ -375,7 +363,6 @@ private fun RamCard(state: RamState) {
                     else -> MetricChart(
                         Metric("RAM", MetricUnit.PERCENT, listOf(MetricSeries("Utilisation", history.points))),
                         history.from, history.to, gapAfterMillis = history.step.toMillis() * 3 / 2,
-                        showLatestValue = false,
                     )
                 }
             }
@@ -431,7 +418,6 @@ private fun DiskCard(state: DiskState) {
                     MetricChart(
                         Metric("Disk", MetricUnit.PERCENT, listOf(MetricSeries("Utilisation", history.points))),
                         history.from, history.to, gapAfterMillis = history.step.toMillis() * 3 / 2,
-                        showLatestValue = false,
                     )
                 }
             }
@@ -509,7 +495,6 @@ private fun NetworkCard(state: NetworkState) {
                     MetricChart(
                         Metric("Network", MetricUnit.MEGABITS_PER_SECOND, history.series),
                         history.from, history.to, gapAfterMillis = history.step.toMillis() * 3 / 2,
-                        showLatestValue = false,
                     )
                 } else {
                     Text("No network history available for this range.")
@@ -572,10 +557,10 @@ private fun LiveMetricStatus(metric: String, loading: Boolean, updatedAt: Instan
 }
 
 @Composable
-private fun LastSuccessfulUpdate(updatedAt: Instant?) {
+internal fun LastSuccessfulUpdate(updatedAt: Instant?, label: String = "Last successful update") {
     if (updatedAt != null) {
         Text(
-            "Last successful update ${preciseTimeLabel.format(updatedAt)}",
+            "$label ${preciseTimeLabel.format(updatedAt)}",
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -589,11 +574,15 @@ private fun SampleAge(reading: MetricReading, now: Instant) {
 }
 
 @Composable
-private fun rememberReadingTime(vararg readings: MetricReading?): Instant {
+private fun rememberReadingTime(vararg readings: MetricReading?): Instant =
+    rememberDashboardTime(readings.any { it != null }, *readings)
+
+@Composable
+internal fun rememberDashboardTime(active: Boolean, vararg keys: Any?): Instant {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var now by remember(*readings) { mutableStateOf(Instant.now()) }
-    LaunchedEffect(lifecycle, *readings) {
-        if (readings.any { it != null }) {
+    var now by remember(*keys) { mutableStateOf(Instant.now()) }
+    LaunchedEffect(lifecycle, active, *keys) {
+        if (active) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
                     now = Instant.now()
@@ -611,34 +600,18 @@ private fun MetricChart(
     from: Instant,
     to: Instant,
     gapAfterMillis: Long = Long.MAX_VALUE,
-    showLatestValue: Boolean = true,
 ) {
     val colors = listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary)
     val grid = MaterialTheme.colorScheme.outlineVariant
-    val upper = if (metric.unit == MetricUnit.PERCENT) {
-        100.0
-    } else {
-        val maximum = metric.series.maxOfOrNull { series -> series.points.maxOfOrNull { it.value ?: 0.0 } ?: 0.0 }
-        if (metric.unit == MetricUnit.MEGABITS_PER_SECOND) {
+    val upper = when (metric.unit) {
+        MetricUnit.PERCENT -> 100.0
+        MetricUnit.MEGABITS_PER_SECOND -> {
+            val maximum = metric.series.maxOfOrNull { series -> series.points.maxOfOrNull { it.value ?: 0.0 } ?: 0.0 }
             networkChartCeiling(maximum ?: 0.0)
-        } else {
-            (maximum?.times(1.1) ?: 0.0).coerceAtLeast(1.0)
         }
     }
     if (metric.unit == MetricUnit.MEGABITS_PER_SECOND) {
         Text("Scale · 0–${formatNetworkRate(upper)}", style = MaterialTheme.typography.labelSmall)
-    }
-    if (showLatestValue) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-            metric.series.forEachIndexed { index, series ->
-                val value = series.points.lastOrNull { it.value != null }?.value
-                Column {
-                    Text(series.label, style = MaterialTheme.typography.bodyMedium)
-                    Text(formatValue(value, metric.unit), color = colors[index % colors.size],
-                        style = MaterialTheme.typography.headlineSmall)
-                }
-            }
-        }
     }
     val summary = metric.series.joinToString(". ") { series ->
         val values = series.points.mapNotNull { it.value }
@@ -692,12 +665,8 @@ private val preciseTimeLabel: DateTimeFormatter =
 
 private fun formatValue(value: Double?, unit: MetricUnit): String {
     if (value == null) return "Unavailable"
-    val number = NumberFormat.getNumberInstance().apply {
-        maximumFractionDigits = if (unit == MetricUnit.COUNT) 0 else 1
-    }.format(value)
     return when (unit) {
-        MetricUnit.PERCENT -> "$number%"
+        MetricUnit.PERCENT -> "${NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(value)}%"
         MetricUnit.MEGABITS_PER_SECOND -> formatNetworkRate(value)
-        MetricUnit.COUNT -> number
     }
 }

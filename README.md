@@ -1,6 +1,6 @@
 # Yoga Monitor Android
 
-A native Android companion for a self-hosted Grafana OSS instance on Yoga. Version 0.4.0 shows live CPU, RAM, root filesystem and Ethernet traffic. The Docker panel is labeled **Sample data** and works offline.
+A native Android companion for a self-hosted Grafana OSS instance on Yoga. Version 0.5.0 shows live CPU, RAM, root filesystem, Ethernet traffic and Docker container metrics.
 
 Choose a history range from 15 minutes to 24 hours. The default refresh interval is 15 seconds. Existing saved intervals are kept and can be changed in Settings. The dashboard loads on entry and when the range changes. Automatic refresh waits for the current request to finish before starting the interval and runs only while the dashboard is visible and the activity is resumed.
 
@@ -59,4 +59,16 @@ The disk chart follows the dashboard range and the requested steps in the CPU ta
 
 Both directions use the selected dashboard range and the requested steps in the CPU table. The chart uses a shared Mb/s scale based on the plotted data and leaves gaps for missing points. Each current reading shows its source counter sample age and is flagged stale at 45 seconds when the timestamp is valid. A reading with a missing or invalid timestamp is labeled **Source freshness unverified**, including after a successful refresh. A per-direction query error leaves the other direction's valid data available. A failed transport refresh retains the previous data with its previous-data label.
 
-JUnit covers query construction, data-frame parsing, precision, missing values, partial failures and the shared mTLS transport. Run `promtool test rules app/src/test/resources/promql/yoga-cpu.yml app/src/test/resources/promql/yoga-network.yml` for synthetic CPU and network checks. The v0.3.0 disk readings were verified against Grafana on a physical Android phone. The v0.4.0 network panel was verified on a physical Android phone. RX/TX activity closely followed Grafana during a qBittorrent download and NAS transfer. History-range switching and CPU/RAM/disk regression checks passed. No exact numerical accuracy comparison was recorded. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
+JUnit covers query construction, data-frame parsing, precision, missing values, partial failures and the shared mTLS transport. Run `promtool test rules app/src/test/resources/promql/*.yml` for synthetic CPU, network and Docker checks. The v0.3.0 disk readings were verified against Grafana on a physical Android phone. The v0.4.0 network panel was verified on a physical Android phone. RX/TX activity closely followed Grafana during a qBittorrent download and NAS transfer. History-range switching and CPU/RAM/disk regression checks passed. No exact numerical accuracy comparison was recorded. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
+
+## Live Docker
+
+The Docker card follows Network and lists containers alphabetically. It shows the known total and displayed count, with running and stopped totals when the complete fresh inventory is displayed. These are container lifecycle states. Stopped containers remain visible with unavailable resource readings. The card shows the last successful inventory update when available. Docker uses the dashboard refresh controls and displays a current snapshot across all history ranges.
+
+CPU shows the two-minute rate of cAdvisor's `cpu="total"` counter as a percentage of one logical CPU core. A container using the equivalent of two full cores can report 200%. Memory shows the working set in MiB (1 MiB = 1,048,576 bytes).
+
+The app requests inventory and exporter status first, then resources for selected running containers by full ID. The display is capped at 32 containers and identifies truncated lists. Each response is capped at 256 KiB and each query part at 128 frames.
+
+Inventory is stale at 180 seconds after the source's last successful inventory update. Resource readings are stale at 90 seconds after their source samples, and cAdvisor availability is unverified once its source sample reaches 90 seconds. The card updates these labels while the dashboard is resumed and identifies unverified source timestamps. Missing readings use an em dash. Empty, unavailable and incomplete inventories have distinct labels, and an individual resource-query failure preserves valid readings from the other query.
+
+The two Docker requests share an 11-second budget. On timeout, the card labels retained observations as previous data when available. The other panels can update independently of Docker errors. The automatic refresh delay begins after the serialized requests finish, so slow requests can extend the time between updates.

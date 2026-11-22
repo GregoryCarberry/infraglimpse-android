@@ -8,11 +8,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.yogamonitor.ui.MonitorScreen
 import dev.yogamonitor.ui.MonitorViewModel
 
 class MainActivity : ComponentActivity() {
-    private val monitor: MonitorViewModel by viewModels()
+    private val monitor: MonitorViewModel by viewModels {
+        viewModelFactory { initializer { MonitorViewModel(application) } }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

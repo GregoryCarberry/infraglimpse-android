@@ -22,6 +22,7 @@ import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -81,6 +82,77 @@ class GrafanaClientTest {
         assertEquals("Bearer fixture-token", request.getHeader("Authorization"))
         assertEquals(credential.certificate, request.handshake?.peerCertificates?.firstOrNull())
     }
+
+    @Test
+    fun sendsBothDockerPhasesThroughMutualTlsAndPreservesPartialData() =
+        withMutualTls { server, client, identity, credential ->
+            val query = GrafanaDockerQuery(Instant.parse("2026-01-02T12:00:00Z"))
+            val running = "a".repeat(64)
+            val stopped = "b".repeat(64)
+            server.enqueue(MockResponse().setBody(dockerInventory(query, running, stopped)))
+            val labels = """"job":"cadvisor_docker","instance":"cadvisor:8080","id":"/system.slice/docker-$running.scope""""
+            val memory = dockerFrame(query, labels, 22)
+            val time = dockerFrame(query, labels, query.evaluatedAt.epochSecond)
+            server.enqueue(MockResponse().setResponseCode(400).setBody(
+                """{"results":{"CPU":{"status":400,"error":"fixture"},"CPU_SAMPLE_TIME":{"frames":[]},"MEMORY":{"frames":[$memory]},"MEMORY_SAMPLE_TIME":{"frames":[$time]}}}""",
+            ))
+            val result = client.queryDocker(server.url("/grafana/"), "fixture-token", identity, query)
+                as GrafanaDockerResult.Data
+            val view = result.view(query.evaluatedAt)
+            assertEquals(setOf(DockerQueryIssue.QUERY_ERROR), view.issues[DockerQueryPart.CPU])
+            assertEquals(22.0, view.containers.single { it.id == running }.memoryWorkingSetMiB.currentValue)
+            assertEquals(2, view.displayedContainers)
+            for (phase in listOf("INVENTORY", "CPU")) {
+                val request = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+                assertEquals("POST", request.method)
+                assertEquals("/grafana/api/ds/query", request.path)
+                assertEquals("Bearer fixture-token", request.getHeader("Authorization"))
+                assertEquals(credential.certificate, request.handshake?.peerCertificates?.firstOrNull())
+                val targets = JSONObject(request.body.readUtf8()).getJSONArray("queries")
+                assertEquals(4, targets.length())
+                assertEquals(phase, targets.getJSONObject(0).getString("refId"))
+                assertTrue((0 until targets.length()).all { targets.getJSONObject(it).getBoolean("instant") })
+                if (phase == "CPU") {
+                    assertTrue(targets.toString().contains(running))
+                    assertFalse(targets.toString().contains(stopped))
+                }
+            }
+        }
+
+    @Test
+    fun dockerPhaseFailuresRetainOnlyAppropriatelyQualifiedData() = withMutualTls { server, client, identity, _ ->
+        val query = GrafanaDockerQuery(Instant.parse("2026-01-02T12:00:00Z"))
+        val url = server.url("/")
+        server.enqueue(MockResponse().setBody(dockerInventory(query, "a".repeat(64), "b".repeat(64))))
+        server.enqueue(MockResponse().setBody("""{"results":{}}""" + " ".repeat(262_144)))
+        val previous = client.queryDocker(url, "fixture-token", identity, query) as GrafanaDockerResult.Data
+        assertEquals(ConnectionResult.UNEXPECTED_RESPONSE, previous.view(query.evaluatedAt).resourceFailure)
+        assertEquals(DockerInventoryStatus.FRESH, previous.view(query.evaluatedAt).inventoryStatus)
+        assertTrue(previous.view(query.evaluatedAt).containers.all { it.currentState != null })
+
+        server.enqueue(MockResponse().setBody("""{"results":{}}""" + " ".repeat(262_144)))
+        val failure = client.queryDocker(url, "fixture-token", identity, query, previous) as GrafanaDockerResult.Failure
+        assertEquals(ConnectionResult.UNEXPECTED_RESPONSE, failure.reason)
+        val retained = requireNotNull(failure.view(query.evaluatedAt))
+        assertEquals(DockerInventoryStatus.INCOMPLETE, retained.inventoryStatus)
+        assertTrue(retained.isRetained)
+        assertTrue(retained.containers.all { it.currentState == null })
+        assertEquals(3, server.requestCount)
+    }
+
+    private fun dockerInventory(query: GrafanaDockerQuery, running: String, stopped: String): String {
+        val node = """"job":"node_exporter","instance":"10.10.10.10:9100""""
+        val cadvisor = """"job":"cadvisor_docker","instance":"cadvisor:8080""""
+        val live = dockerFrame(query, """$node,"container_id":"$running","name":"live","state":"running"""", 1)
+        val stoppedFrame = dockerFrame(query, """$node,"container_id":"$stopped","name":"stopped","state":"exited"""", 1)
+        val success = dockerFrame(query, node, query.evaluatedAt.epochSecond)
+        val up = dockerFrame(query, cadvisor, 1)
+        val time = dockerFrame(query, cadvisor, query.evaluatedAt.epochSecond)
+        return """{"results":{"INVENTORY":{"frames":[$live,$stoppedFrame]},"INVENTORY_LAST_SUCCESS":{"frames":[$success]},"CADVISOR_UP":{"frames":[$up]},"CADVISOR_SAMPLE_TIME":{"frames":[$time]}}}"""
+    }
+
+    private fun dockerFrame(query: GrafanaDockerQuery, labels: String, value: Number): String =
+        """{"schema":{"fields":[{"type":"time"},{"type":"number","labels":{$labels}}]},"data":{"values":[[${query.evaluatedAt.toEpochMilli()}],[$value]]}}"""
 
     @Test
     fun postsCpuAndRamThroughTheSameMutualTlsTransport() = withMutualTls { server, client, identity, credential ->

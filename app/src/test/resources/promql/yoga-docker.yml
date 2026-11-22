@@ -1,0 +1,44 @@
+evaluation_interval: 30s
+tests:
+  - interval: 30s
+    input_series:
+      # One selected container has a fresh total, the other has only per-core series.
+      # The stale per-core range can still contribute to rate() at 2m1s.
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id="/system.slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.scope",cpu="total"}'
+        values: '100+60x4'
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id="/system.slice/docker-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.scope",cpu="cpu00"}'
+        values: '100+30x4'
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id="/system.slice/docker-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.scope",cpu="cpu01"}'
+        values: '100 130 160 stale _'
+      # This older container is outside the selected inventory.
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id="/system.slice/docker-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.scope",cpu="total"}'
+        values: '100+600x4'
+    promql_expr_test:
+      - expr: >-
+          round(rate(container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id=~"/system[.]slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[.]scope|/system[.]slice/docker-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb[.]scope",cpu="total"}[2m]) * 100, 0.000001)
+        eval_time: 2m1s
+        exp_samples:
+          - labels: '{job="cadvisor_docker",instance="cadvisor:8080",id="/system.slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.scope",cpu="total"}'
+            value: 200
+      - expr: >-
+          timestamp(container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id=~"/system[.]slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[.]scope|/system[.]slice/docker-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb[.]scope",cpu="total"}) and rate(container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id=~"/system[.]slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[.]scope|/system[.]slice/docker-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb[.]scope",cpu="total"}[2m])
+        eval_time: 2m1s
+        exp_samples:
+          - labels: '{job="cadvisor_docker",instance="cadvisor:8080",id="/system.slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.scope",cpu="total"}'
+            value: 120
+  - interval: 30s
+    input_series:
+      # The total counter has enough history for rate() but no current source timestamp.
+      - series: 'container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id="/system.slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.scope",cpu="total"}'
+        values: '100 160 220 stale _'
+    promql_expr_test:
+      - expr: >-
+          round(rate(container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id=~"/system[.]slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[.]scope",cpu="total"}[2m]) * 100, 0.000001)
+        eval_time: 2m1s
+        exp_samples:
+          - labels: '{job="cadvisor_docker",instance="cadvisor:8080",id="/system.slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.scope",cpu="total"}'
+            value: 123.333333
+      - expr: >-
+          timestamp(container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id=~"/system[.]slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[.]scope",cpu="total"}) and rate(container_cpu_usage_seconds_total{job="cadvisor_docker",instance="cadvisor:8080",id=~"/system[.]slice/docker-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[.]scope",cpu="total"}[2m])
+        eval_time: 2m1s
+        exp_samples: []
