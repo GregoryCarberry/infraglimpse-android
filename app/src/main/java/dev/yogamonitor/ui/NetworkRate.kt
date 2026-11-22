@@ -1,10 +1,19 @@
 package dev.yogamonitor.ui
 
+import dev.yogamonitor.data.MetricReading
 import java.text.NumberFormat
+import java.time.Instant
 import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.log10
 import kotlin.math.pow
+
+internal data class NetworkSourceStatus(val label: String, val isStale: Boolean = false)
+
+internal fun networkSourceStatus(reading: MetricReading, now: Instant): NetworkSourceStatus {
+    val age = reading.sampleAge(now) ?: return NetworkSourceStatus("Source freshness unverified")
+    return NetworkSourceStatus("Prometheus sample age · ${age.seconds} s", reading.isStale(now))
+}
 
 internal fun formatNetworkRate(value: Double?, locale: Locale = Locale.getDefault()): String {
     if (value == null || !value.isFinite() || value < 0) return "Unavailable"

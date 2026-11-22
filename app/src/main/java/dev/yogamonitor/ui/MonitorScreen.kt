@@ -540,8 +540,9 @@ private fun NetworkReading(label: String, reading: MetricReading?, color: Color,
         Text(label, style = MaterialTheme.typography.titleMedium)
         Text(formatNetworkRate(reading?.value), color = color, style = MaterialTheme.typography.headlineSmall)
         if (reading != null) {
-            SampleAge(reading, now)
-            if (reading.isStale(now)) Text("Stale reading", color = MaterialTheme.colorScheme.error)
+            val source = networkSourceStatus(reading, now)
+            Text(source.label, style = MaterialTheme.typography.bodySmall)
+            if (source.isStale) Text("Stale reading", color = MaterialTheme.colorScheme.error)
         } else if (failed) {
             Text("Latest query failed", color = MaterialTheme.colorScheme.error)
         }

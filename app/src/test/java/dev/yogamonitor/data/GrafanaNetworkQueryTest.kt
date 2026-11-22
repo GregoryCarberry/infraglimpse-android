@@ -3,6 +3,7 @@ package dev.yogamonitor.data
 import dev.yogamonitor.metrics.HistoryRange
 import dev.yogamonitor.ui.formatNetworkRate
 import dev.yogamonitor.ui.networkChartCeiling
+import dev.yogamonitor.ui.networkSourceStatus
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
@@ -87,10 +88,10 @@ class GrafanaNetworkQueryTest {
         val rx = requireNotNull(result.rx.latest)
         val tx = requireNotNull(result.tx.latest)
         assertEquals(Duration.ofSeconds(46), rx.sampleAge(now))
-        assertTrue(rx.isStale(now))
+        assertTrue(networkSourceStatus(rx, now).isStale)
         assertEquals(Duration.ofMillis(7_250), tx.sampleAge(now))
-        assertFalse(tx.isStale(now))
-        assertTrue(tx.isStale(now.plusSeconds(38)))
+        assertFalse(networkSourceStatus(tx, now).isStale)
+        assertTrue(networkSourceStatus(tx, now.plusSeconds(38)).isStale)
     }
 
     @Test
@@ -101,9 +102,68 @@ class GrafanaNetworkQueryTest {
         )) {
             val reading = requireNotNull(parse("T" to instant(0.069), "V" to timestamp).network.rx.latest)
             assertNull(reading.sampleAge(now))
-            assertTrue(reading.isStale(now.plusSeconds(45)))
+            assertFreshnessUnverified(reading, now)
+            assertFreshnessUnverified(reading, now.plusSeconds(45))
         }
         assertNull(parse("T" to instant(1)).network.rx.latest?.sampleAge(now))
+    }
+
+    @Test
+    fun marksValidRxRateUnverifiedWhenItsSampleTimeIsMissingOrFailed() {
+        val rate = "T" to instant(0.069)
+        val missing = parse(rate)
+        assertFreshnessUnverified(requireNotNull(missing.network.rx.latest), now)
+        val failed = parse(rate, "V" to sampleTimeError)
+        val reading = requireNotNull(failed.network.rx.latest)
+        assertEquals(0.069, reading.value, 0.0)
+        assertEquals(setOf(GrafanaQueryPart.NETWORK_RX_SAMPLE_TIME), failed.failed)
+        assertFreshnessUnverified(reading, now)
+    }
+
+    @Test
+    fun marksValidTxRateUnverifiedWhenItsSampleTimeIsMissingOrFailed() {
+        val rate = "U" to instant(0.075)
+        val missing = parse(rate)
+        assertFreshnessUnverified(requireNotNull(missing.network.tx.latest), now)
+        val failed = parse(rate, "W" to sampleTimeError)
+        val reading = requireNotNull(failed.network.tx.latest)
+        assertEquals(0.075, reading.value, 0.0)
+        assertEquals(setOf(GrafanaQueryPart.NETWORK_TX_SAMPLE_TIME), failed.failed)
+        assertFreshnessUnverified(reading, now)
+    }
+
+    @Test
+    fun repeatedRefreshesWithoutSourceTimestampsNeverVerifyEitherDirection() {
+        for (offset in listOf(0L, 15L, 60L)) {
+            val evaluatedAt = now.plusSeconds(offset)
+            val times = listOf(evaluatedAt.toEpochMilli())
+            val network = parseAt(
+                evaluatedAt, "T" to frame(times, listOf(0.069)), "U" to frame(times, listOf(0.075)),
+                "W" to sampleTimeError,
+            ).network
+            for (reading in listOf(requireNotNull(network.rx.latest), requireNotNull(network.tx.latest))) {
+                assertEquals(evaluatedAt, reading.evaluatedAt)
+                assertFreshnessUnverified(reading, evaluatedAt)
+                assertFreshnessUnverified(reading, evaluatedAt.plusSeconds(60))
+            }
+        }
+    }
+
+    @Test
+    fun displaysZeroTrafficWithValidAgeAndUsesTheSourceStalenessBoundary() {
+        val network = parse(
+            "T" to instant(0), "U" to instant(0),
+            "V" to instant((end - 44_000) / 1_000.0), "W" to instant((end - 45_000) / 1_000.0),
+        ).network
+        val rx = requireNotNull(network.rx.latest)
+        val tx = requireNotNull(network.tx.latest)
+        assertEquals("0 Mb/s", formatNetworkRate(rx.value, Locale.US))
+        assertEquals("0 Mb/s", formatNetworkRate(tx.value, Locale.US))
+        assertEquals("Prometheus sample age · 44 s", networkSourceStatus(rx, now).label)
+        assertFalse(networkSourceStatus(rx, now).isStale)
+        assertTrue(networkSourceStatus(rx, now.plusSeconds(1)).isStale)
+        assertEquals("Prometheus sample age · 45 s", networkSourceStatus(tx, now).label)
+        assertTrue(networkSourceStatus(tx, now).isStale)
     }
 
     @Test
@@ -154,10 +214,21 @@ class GrafanaNetworkQueryTest {
         assertEquals(setOf(GrafanaQueryPart.NETWORK_TX_HISTORY, GrafanaQueryPart.NETWORK_TX_LATEST), txFails.failed)
     }
 
-    private fun parse(vararg entries: Pair<String, String>): GrafanaDashboardResult.Data {
+    private fun assertFreshnessUnverified(reading: MetricReading, at: Instant) {
+        val source = networkSourceStatus(reading, at)
+        assertEquals("Source freshness unverified", source.label)
+        assertFalse(source.isStale)
+    }
+
+    private fun parse(vararg entries: Pair<String, String>): GrafanaDashboardResult.Data = parseAt(now, *entries)
+
+    private fun parseAt(evaluatedAt: Instant, vararg entries: Pair<String, String>): GrafanaDashboardResult.Data {
+        val query = GrafanaDashboardQuery(HistoryRange.FIFTEEN_MINUTES, evaluatedAt)
         val results = entries.joinToString(",") { (ref, result) -> "\"$ref\":$result" }
         return parseDashboardResponse("""{"results":{$results}}""", query) as GrafanaDashboardResult.Data
     }
+
+    private val sampleTimeError = """{"status":400,"error":"fixture sample-time failure"}"""
 
     private fun instant(value: Any?): String = frame(listOf(end), listOf(value))
 
