@@ -59,7 +59,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import dev.yogamonitor.data.CpuQueryPart
+import dev.yogamonitor.data.GrafanaQueryPart
+import dev.yogamonitor.data.MetricReading
 import dev.yogamonitor.data.RefreshInterval
 import dev.yogamonitor.metrics.HistoryRange
 import dev.yogamonitor.metrics.Metric
@@ -165,6 +166,7 @@ private fun Dashboard(
             }
         }
         item(key = "CPU") { CpuCard(state.cpu) }
+        item(key = "RAM") { RamCard(state.ram) }
         state.snapshot?.let { snapshot ->
             items(snapshot.metrics, key = { it.name }) { metric ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
@@ -290,30 +292,9 @@ private fun CpuCard(state: CpuState) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("CPU", style = MaterialTheme.typography.titleLarge)
-            val source = if (state.error != null && (latest != null || average != null || hasHistory)) {
-                "Previous data · Grafana"
-            } else {
-                "Live · Grafana"
-            }
-            Text(source, style = MaterialTheme.typography.labelMedium)
-            if (state.loading) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(if (state.updatedAt == null) "Loading CPU measurements…" else "Refreshing CPU measurements…")
-            }
-            state.error?.let { message ->
-                Text(
-                    message,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                )
-            }
+            LiveMetricStatus("CPU", state.loading, state.updatedAt, state.error, latest != null || average != null || hasHistory)
             CpuReadings(state)
-            state.updatedAt?.let {
-                Text(
-                    "Last successful update ${preciseTimeLabel.format(it)}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
+            LastSuccessfulUpdate(state.updatedAt)
             if (history != null) {
                 Text("CPU history", style = MaterialTheme.typography.titleMedium)
                 val detail = history.peakBucket?.let {
@@ -321,7 +302,7 @@ private fun CpuCard(state: CpuState) {
                 } ?: "Requested step · 15 s"
                 Text(detail, style = MaterialTheme.typography.bodySmall)
                 when {
-                    CpuQueryPart.HISTORY in state.failed ->
+                    GrafanaQueryPart.CPU_HISTORY in state.failed ->
                         Text("History query failed", color = MaterialTheme.colorScheme.error)
                     !hasHistory -> Text("No CPU measurements in this time range.")
                     else -> MetricChart(
@@ -339,18 +320,7 @@ private fun CpuCard(state: CpuState) {
 private fun CpuReadings(state: CpuState) {
     val latest = state.latest
     val average = state.average
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var now by remember(latest, average) { mutableStateOf(Instant.now()) }
-    LaunchedEffect(lifecycle, latest, average) {
-        if (latest != null || average != null) {
-            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                while (true) {
-                    now = Instant.now()
-                    delay(1_000)
-                }
-            }
-        }
-    }
+    val now = rememberReadingTime(latest, average)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
         Column {
             Text("Latest CPU utilisation", style = MaterialTheme.typography.titleMedium)
@@ -360,12 +330,9 @@ private fun CpuReadings(state: CpuState) {
                 style = MaterialTheme.typography.headlineLarge,
             )
             if (latest != null) {
-                val age = latest.sampleAge(now)
-                val label = age?.let { "Prometheus sample age · ${it.seconds} s" }
-                    ?: "Prometheus sample age unavailable"
-                Text(label, style = MaterialTheme.typography.bodySmall)
+                SampleAge(latest, now)
                 if (latest.isStale(now)) Text("Stale reading", color = MaterialTheme.colorScheme.error)
-            } else if (CpuQueryPart.LATEST in state.failed) {
+            } else if (GrafanaQueryPart.CPU_LATEST in state.failed) {
                 Text("Latest query failed", color = MaterialTheme.colorScheme.error)
             }
         }
@@ -376,11 +343,131 @@ private fun CpuReadings(state: CpuState) {
                 style = MaterialTheme.typography.headlineSmall,
             )
             if (average?.isStale(now) == true) Text("Stale reading", color = MaterialTheme.colorScheme.error)
-            if (CpuQueryPart.AVERAGE in state.failed) {
+            if (GrafanaQueryPart.CPU_AVERAGE in state.failed) {
                 Text("Average query failed", color = MaterialTheme.colorScheme.error)
             }
         }
     }
+}
+
+@Composable
+private fun RamCard(state: RamState) {
+    val history = state.history
+    val data = state.data
+    val hasHistory = history?.points?.any { it.value != null } == true
+    val hasReading = data.utilisation != null || data.total != null || data.available != null
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("RAM", style = MaterialTheme.typography.titleLarge)
+            LiveMetricStatus("RAM", state.loading, state.updatedAt, state.error, hasReading || hasHistory)
+            RamReadings(state, hasReading)
+            LastSuccessfulUpdate(state.updatedAt)
+            if (history != null) {
+                Text("RAM utilisation history", style = MaterialTheme.typography.titleMedium)
+                Text("Requested step · ${history.step.seconds} s", style = MaterialTheme.typography.bodySmall)
+                when {
+                    GrafanaQueryPart.RAM_HISTORY in state.failed ->
+                        Text("History query failed", color = MaterialTheme.colorScheme.error)
+                    !hasHistory -> Text("No RAM measurements in this time range.")
+                    else -> MetricChart(
+                        Metric("RAM", MetricUnit.PERCENT, listOf(MetricSeries("Utilisation", history.points))),
+                        history.from, history.to, gapAfterMillis = history.step.toMillis() * 3 / 2,
+                        showLatestValue = false,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RamReadings(state: RamState, hasReading: Boolean) {
+    val data = state.data
+    val now = rememberReadingTime(data.utilisation, data.total, data.available)
+    Text("Latest RAM utilisation", style = MaterialTheme.typography.titleMedium)
+    Text(
+        formatValue(data.utilisation?.value, MetricUnit.PERCENT),
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.headlineLarge,
+    )
+    val reading = data.utilisation ?: data.total ?: data.available
+    if (reading != null) SampleAge(reading, now)
+    if (data.isStale(now)) Text("Stale reading", color = MaterialTheme.colorScheme.error)
+    if (GrafanaQueryPart.RAM_LATEST in state.failed) {
+        Text("Latest utilisation query failed", color = MaterialTheme.colorScheme.error)
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        listOf(
+            "Total" to data.totalGiB,
+            "Available" to data.availableGiB,
+            "Effective used" to data.effectiveUsedGiB,
+        ).forEach { (label, gib) ->
+            Column {
+                Text(label, style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    gib?.let { "${NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }.format(it)} GiB" }
+                        ?: "Unavailable",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+        }
+    }
+    if (GrafanaQueryPart.RAM_TOTAL in state.failed || GrafanaQueryPart.RAM_AVAILABLE in state.failed) {
+        Text("RAM capacity query failed", color = MaterialTheme.colorScheme.error)
+    } else if (hasReading && data.total != null && data.available != null && data.effectiveUsedGiB == null) {
+        Text("Total and available readings could not be combined.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun LiveMetricStatus(metric: String, loading: Boolean, updatedAt: Instant?, error: String?, hasData: Boolean) {
+    val source = if (error != null && hasData) "Previous data · Grafana" else "Live · Grafana"
+    Text(source, style = MaterialTheme.typography.labelMedium)
+    if (loading) {
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        Text(if (updatedAt == null) "Loading $metric measurements…" else "Refreshing $metric measurements…")
+    }
+    if (error != null) {
+        Text(
+            error,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+    }
+}
+
+@Composable
+private fun LastSuccessfulUpdate(updatedAt: Instant?) {
+    if (updatedAt != null) {
+        Text(
+            "Last successful update ${preciseTimeLabel.format(updatedAt)}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+}
+
+@Composable
+private fun SampleAge(reading: MetricReading, now: Instant) {
+    val age = reading.sampleAge(now)
+    val label = age?.let { "Prometheus sample age · ${it.seconds} s" } ?: "Prometheus sample age unavailable"
+    Text(label, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun rememberReadingTime(vararg readings: MetricReading?): Instant {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember(*readings) { mutableStateOf(Instant.now()) }
+    LaunchedEffect(lifecycle, *readings) {
+        if (readings.any { it != null }) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    now = Instant.now()
+                    delay(1_000)
+                }
+            }
+        }
+    }
+    return now
 }
 
 @Composable

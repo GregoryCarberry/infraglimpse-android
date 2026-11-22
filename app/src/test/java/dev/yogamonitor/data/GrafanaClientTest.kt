@@ -83,20 +83,26 @@ class GrafanaClientTest {
     }
 
     @Test
-    fun postsCpuRangeQueryThroughTheSameMutualTlsTransport() = withMutualTls { server, client, identity, credential ->
+    fun postsCpuAndRamThroughTheSameMutualTlsTransport() = withMutualTls { server, client, identity, credential ->
         val end = Instant.parse("2026-01-02T12:00:00Z")
         server.enqueue(MockResponse().setBody(
-            """{"results":{"A":{"status":200,"frames":[{"schema":{"fields":[{"type":"time"},{"type":"number"}]},"data":{"values":[[${end.toEpochMilli()}],[42.5]]}}]}}}""",
+            """{"results":{"A":{"status":200,"frames":[{"schema":{"fields":[{"type":"time"},{"type":"number"}]},"data":{"values":[[${end.toEpochMilli()}],[42.5]]}}]},"G":{"status":200,"frames":[{"schema":{"fields":[{"type":"time"},{"type":"number"}]},"data":{"values":[[${end.toEpochMilli()}],[59]]}}]}}}""",
         ))
-        val query = GrafanaCpuQuery(HistoryRange.FIFTEEN_MINUTES, end)
-        val result = client.queryCpu(server.url("/grafana/"), "fixture-token", identity, query)
-        assertEquals(42.5, (result as CpuQueryResult.Data).points.single().value)
+        val query = GrafanaDashboardQuery(HistoryRange.FIFTEEN_MINUTES, end)
+        val result = client.queryDashboard(server.url("/grafana/"), "fixture-token", identity, query)
+        result as GrafanaDashboardResult.Data
+        assertEquals(42.5, result.cpu.points.single().value)
+        assertEquals(59.0, result.ram.utilisation?.value)
+        assertEquals(1, server.requestCount)
         val request = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
         assertEquals("POST", request.method)
         assertEquals("/grafana/api/ds/query", request.path)
         assertEquals("Bearer fixture-token", request.getHeader("Authorization"))
         assertEquals(credential.certificate, request.handshake?.peerCertificates?.firstOrNull())
-        val target = JSONObject(request.body.readUtf8()).getJSONArray("queries").getJSONObject(0)
+        val targets = JSONObject(request.body.readUtf8()).getJSONArray("queries")
+        assertEquals(10, targets.length())
+        assertEquals("G", targets.getJSONObject(6).getString("refId"))
+        val target = targets.getJSONObject(0)
         assertEquals("afknuv48one9sc", target.getJSONObject("datasource").getString("uid"))
         assertEquals(
             """100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])))""",
@@ -110,14 +116,13 @@ class GrafanaClientTest {
         val body = """{"results":{"B":{"status":400,"error":"fixture error"},
             "C":{"status":200,"frames":[{"schema":{"fields":[{"type":"time"},{"type":"number"}]},
             "data":{"values":[[${end.toEpochMilli()}],[12.5]]}}]}}}"""
-        val query = GrafanaCpuQuery(HistoryRange.FIFTEEN_MINUTES, end)
+        val query = GrafanaDashboardQuery(HistoryRange.FIFTEEN_MINUTES, end)
         for (status in listOf(207, 400)) {
             server.enqueue(MockResponse().setResponseCode(status).setBody(body))
-            val result = client.queryCpu(server.url("/"), "fixture-token", identity, query)
-            assertEquals(
-                CpuQueryResult.Data(average = CpuReading(12.5, end), failed = setOf(CpuQueryPart.LATEST)),
-                result,
-            )
+            val result = client.queryDashboard(server.url("/"), "fixture-token", identity, query)
+            result as GrafanaDashboardResult.Data
+            assertEquals(MetricReading(12.5, end), result.cpu.average)
+            assertEquals(setOf(GrafanaQueryPart.CPU_LATEST), result.failed)
         }
     }
 
@@ -178,8 +183,8 @@ class GrafanaClientTest {
         }) { server, client, identity, _ ->
             server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
             val refresh = launch {
-                val query = GrafanaCpuQuery(HistoryRange.FIFTEEN_MINUTES, Instant.now())
-                client.queryCpu(server.url("/"), "fixture-token", identity, query)
+                val query = GrafanaDashboardQuery(HistoryRange.FIFTEEN_MINUTES, Instant.now())
+                client.queryDashboard(server.url("/"), "fixture-token", identity, query)
             }
             try {
                 val request = withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) }

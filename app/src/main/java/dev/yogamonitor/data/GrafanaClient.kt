@@ -69,15 +69,15 @@ internal class GrafanaClient(
         }
     }
 
-    suspend fun queryCpu(
-        baseUrl: HttpUrl, token: String, identity: ClientIdentity?, query: GrafanaCpuQuery,
-    ): CpuQueryResult = execute(
+    suspend fun queryDashboard(
+        baseUrl: HttpUrl, token: String, identity: ClientIdentity?, query: GrafanaDashboardQuery,
+    ): GrafanaDashboardResult = execute(
         baseUrl, token, identity, "api/ds/query", query.body(), maxBytes = 262_144,
-        onFailure = { CpuQueryResult.Failure(it) },
+        onFailure = { GrafanaDashboardResult.Failure(it) },
     ) { status, body ->
-        val result = parseCpuResponse(body, query)
-        if (status == 200 || result is CpuQueryResult.Data && result.failed.isNotEmpty()) result
-        else CpuQueryResult.Failure(ConnectionResult.QUERY_ERROR)
+        val result = parseDashboardResponse(body, query)
+        if (status == 200 || result is GrafanaDashboardResult.Data && result.failed.isNotEmpty()) result
+        else GrafanaDashboardResult.Failure(ConnectionResult.QUERY_ERROR)
     }
 
     private suspend fun <T> execute(

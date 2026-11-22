@@ -1,6 +1,6 @@
 # Yoga Monitor Android
 
-A native Android companion for a self-hosted Grafana OSS instance on Yoga. The CPU panel shows live utilisation from Grafana. RAM, root filesystem, network and Docker panels are labeled **Sample data** and work offline.
+A native Android companion for a self-hosted Grafana OSS instance on Yoga. Version 0.2.0 shows live CPU and RAM utilisation. Root filesystem, network and Docker panels are labeled **Sample data** and work offline.
 
 Choose a history range from 15 minutes to 24 hours. The default refresh interval is 15 seconds. Existing saved intervals are kept and can be changed in Settings. The dashboard loads on entry and when the range changes. Automatic refresh waits for the current request to finish before starting the interval and runs only while the dashboard is visible and the activity is resumed.
 
@@ -28,7 +28,7 @@ Android Keystore protects the AES-GCM key used to encrypt the saved token. The a
 
 ## Live CPU
 
-The app batches CPU queries through `POST /api/ds/query` using the saved credentials and mTLS client. **Latest CPU utilisation** uses `irate(...[1m])`, which calculates the idle rate from the latest two samples per core before averaging across cores. **5-minute average** uses `rate(...[5m])` and stays separate. Both use Yoga's fixed Prometheus data source and Node Exporter filters. [Grafana Data Source API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/data_source/) · [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
+The app batches CPU and RAM queries through `POST /api/ds/query` using the saved credentials and mTLS client. **Latest CPU utilisation** uses `irate(...[1m])`, which calculates the idle rate from the latest two samples per core before averaging across cores. **5-minute average** uses `rate(...[5m])` and stays separate. Both use Yoga's fixed Prometheus data source and Node Exporter filters. [Grafana Data Source API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/data_source/) · [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
 
 | History | Requested minimum step | Plotted value |
 | --- | --- | --- |
@@ -41,4 +41,10 @@ History is capped at 512 points. Bucket timestamps mark the end of the bucket, s
 
 Sample age comes from the newest raw Prometheus sample among the cores contributing to the reading, when its timestamp can be matched to the same evaluation. The panel flags readings as stale at 45 seconds and shows unavailable readings explicitly. A failed refresh labels retained measurements as previous data. An empty result for the latest reading leaves it unavailable, even if the average or history is available.
 
-JUnit covers query construction, data-frame parsing, freshness, partial failures and the mTLS transport. To verify the expressions with synthetic scrapes in Prometheus, run `promtool test rules app/src/test/resources/promql/yoga-cpu.yml`. This build still needs physical-device verification. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
+## Live RAM
+
+**Latest RAM utilisation** uses Yoga's verified `100 * (1 - MemAvailable / MemTotal)` Prometheus expression. **Total**, **Available** and **Effective used** are reported in GiB (1 GiB = 2³⁰ bytes). Effective used is defined here as `MemTotal - MemAvailable`. The Linux `free` command's `used` column may differ.
+
+The RAM chart follows the dashboard range and the requested steps in the table above. It plots RAM utilisation at each evaluation, including on the longer ranges. Missing points appear as gaps. Effective used requires compatible total and available readings at the same evaluation time. A sample age is available when the two raw metrics have a matching scrape timestamp. The panel uses the same 45-second stale threshold, last-successful-update timestamp and previous-data labels as CPU.
+
+JUnit covers query construction, data-frame parsing, byte conversion, missing values, partial failures and the shared mTLS transport. To verify CPU expressions with synthetic scrapes, run `promtool test rules app/src/test/resources/promql/yoga-cpu.yml`. The v0.2.0 RAM panel was verified against Grafana on a physical Android phone. The CPU panel was also smoke-tested after the refactor. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
