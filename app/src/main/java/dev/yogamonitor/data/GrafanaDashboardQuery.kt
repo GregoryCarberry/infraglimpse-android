@@ -32,7 +32,14 @@ internal class GrafanaDashboardQuery(range: HistoryRange, val to: Instant) {
             .put(target(GrafanaQueryPart.RAM_LATEST, RAM_UTILISATION, false, SCRAPE_INTERVAL))
             .put(target(GrafanaQueryPart.RAM_TOTAL, RAM_TOTAL, false, SCRAPE_INTERVAL))
             .put(target(GrafanaQueryPart.RAM_AVAILABLE, RAM_AVAILABLE, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.RAM_SAMPLE_TIME, RAM_SAMPLE_TIME, false, SCRAPE_INTERVAL)),
+            .put(target(GrafanaQueryPart.RAM_SAMPLE_TIME, RAM_SAMPLE_TIME, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.DISK_SIZE_HISTORY, DISK_SIZE, true, step))
+            .put(target(GrafanaQueryPart.DISK_FREE_HISTORY, DISK_FREE, true, step))
+            .put(target(GrafanaQueryPart.DISK_AVAILABLE_HISTORY, DISK_AVAILABLE, true, step))
+            .put(target(GrafanaQueryPart.DISK_SIZE, DISK_SIZE, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.DISK_FREE, DISK_FREE, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.DISK_AVAILABLE, DISK_AVAILABLE, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.DISK_SAMPLE_TIME, DISK_SAMPLE_TIME, false, SCRAPE_INTERVAL)),
         )
         .toString()
         .toRequestBody("application/json".toMediaType())
@@ -54,15 +61,25 @@ internal class GrafanaDashboardQuery(range: HistoryRange, val to: Instant) {
             .put("maxDataPoints", if (range) GRAFANA_MAX_POINTS else 1)
 }
 
-internal enum class GrafanaQueryPart(val ref: String, val isRam: Boolean = false) {
+internal enum class MetricGroup { CPU, RAM, DISK }
+
+internal enum class GrafanaQueryPart(val ref: String, val group: MetricGroup = MetricGroup.CPU) {
     CPU_HISTORY("A"), CPU_LATEST("B"), CPU_AVERAGE("C"), CPU_SAMPLE_TIME("D"), CPU_AVERAGE_SAMPLE_TIME("E"),
-    RAM_HISTORY("F", true), RAM_LATEST("G", true), RAM_TOTAL("H", true),
-    RAM_AVAILABLE("I", true), RAM_SAMPLE_TIME("J", true),
+    RAM_HISTORY("F", MetricGroup.RAM), RAM_LATEST("G", MetricGroup.RAM), RAM_TOTAL("H", MetricGroup.RAM),
+    RAM_AVAILABLE("I", MetricGroup.RAM), RAM_SAMPLE_TIME("J", MetricGroup.RAM),
+    DISK_SIZE_HISTORY("K", MetricGroup.DISK), DISK_FREE_HISTORY("L", MetricGroup.DISK),
+    DISK_AVAILABLE_HISTORY("M", MetricGroup.DISK), DISK_SIZE("N", MetricGroup.DISK),
+    DISK_FREE("O", MetricGroup.DISK), DISK_AVAILABLE("P", MetricGroup.DISK), DISK_SAMPLE_TIME("Q", MetricGroup.DISK),
 }
 
 internal const val GRAFANA_MAX_POINTS = 512
 internal val SCRAPE_INTERVAL = Duration.ofSeconds(15)
-private const val YOGA = "job=\"node_exporter\",instance=\"10.10.10.10:9100\""
+private const val JOB = "node_exporter"
+private const val INSTANCE = "10.10.10.10:9100"
+private const val DEVICE = "/dev/sda1"
+private const val MOUNTPOINT = "/"
+private const val FSTYPE = "ext4"
+private const val YOGA = "job=\"$JOB\",instance=\"$INSTANCE\""
 private const val IDLE = """node_cpu_seconds_total{$YOGA,mode="idle"}"""
 private const val FAST_IDLE = "irate($IDLE[1m])"
 private const val AVERAGE_IDLE = "rate($IDLE[5m])"
@@ -74,3 +91,13 @@ private const val RAM_TOTAL = "node_memory_MemTotal_bytes{$YOGA}"
 private const val RAM_AVAILABLE = "node_memory_MemAvailable_bytes{$YOGA}"
 private const val RAM_UTILISATION = "100 * (1 - $RAM_AVAILABLE / $RAM_TOTAL)"
 private const val RAM_SAMPLE_TIME = "timestamp($RAM_AVAILABLE) == timestamp($RAM_TOTAL)"
+
+private const val ROOT = "$YOGA,device=\"$DEVICE\",mountpoint=\"$MOUNTPOINT\",fstype=\"$FSTYPE\""
+private const val DISK_SIZE = "node_filesystem_size_bytes{$ROOT}"
+private const val DISK_FREE = "node_filesystem_free_bytes{$ROOT}"
+private const val DISK_AVAILABLE = "node_filesystem_avail_bytes{$ROOT}"
+private const val DISK_SAMPLE_TIME = "(timestamp($DISK_SIZE) == timestamp($DISK_FREE)) == timestamp($DISK_AVAILABLE)"
+
+internal val ROOT_FILESYSTEM_LABELS = mapOf(
+    "job" to JOB, "instance" to INSTANCE, "device" to DEVICE, "mountpoint" to MOUNTPOINT, "fstype" to FSTYPE,
+)

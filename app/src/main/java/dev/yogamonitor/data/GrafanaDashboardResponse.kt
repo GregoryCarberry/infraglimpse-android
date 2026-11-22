@@ -46,11 +46,12 @@ internal sealed interface GrafanaDashboardResult {
     data class Data(
         val cpu: CpuData = CpuData(),
         val ram: RamData = RamData(),
+        val disk: DiskData = DiskData(),
         val failed: Set<GrafanaQueryPart> = emptySet(),
         val returned: Set<GrafanaQueryPart> = emptySet(),
     ) : GrafanaDashboardResult {
-        fun allReturnedFailed(isRam: Boolean): Boolean {
-            val parts = returned.filter { it.isRam == isRam }
+        fun allReturnedFailed(group: MetricGroup): Boolean {
+            val parts = returned.filter { it.group == group }
             return parts.isNotEmpty() && failed.containsAll(parts)
         }
     }
@@ -88,7 +89,7 @@ private fun readDashboardResults(results: JSONObject, query: GrafanaDashboardQue
                 failed += part
                 emptyList()
             } else {
-                readSeries(result, from, query.to, values)
+                readSeries(result, from, query.to, values, checkFilesystem = part.group == MetricGroup.DISK)
             }
         } catch (_: JSONException) {
             failed += part
@@ -117,7 +118,18 @@ private fun readDashboardResults(results: JSONObject, query: GrafanaDashboardQue
         total = instant(GrafanaQueryPart.RAM_TOTAL, POSITIVE).toReading(ramSampleTime, 300),
         available = instant(GrafanaQueryPart.RAM_AVAILABLE, NON_NEGATIVE).toReading(ramSampleTime, 300),
     )
-    return GrafanaDashboardResult.Data(cpu, ram, failed, returned)
+    val diskSample = instant(GrafanaQueryPart.DISK_SAMPLE_TIME, POSITIVE)
+    val disk = DiskData(
+        points = diskHistory(
+            read(GrafanaQueryPart.DISK_SIZE_HISTORY, query.from, POSITIVE),
+            read(GrafanaQueryPart.DISK_FREE_HISTORY, query.from, NON_NEGATIVE),
+            read(GrafanaQueryPart.DISK_AVAILABLE_HISTORY, query.from, NON_NEGATIVE),
+        ),
+        total = instant(GrafanaQueryPart.DISK_SIZE, POSITIVE).toReading(diskSample, 300),
+        free = instant(GrafanaQueryPart.DISK_FREE, NON_NEGATIVE).toReading(diskSample, 300),
+        available = instant(GrafanaQueryPart.DISK_AVAILABLE, NON_NEGATIVE).toReading(diskSample, 300),
+    )
+    return GrafanaDashboardResult.Data(cpu, ram, disk, failed, returned)
 }
 
 private fun MetricPoint?.toReading(timestamp: MetricPoint?, windowSeconds: Long): MetricReading? {
@@ -134,12 +146,12 @@ private fun JSONObject.hasError(): Boolean =
         (!isNull("status") && optInt("status", 0) !in 200..299)
 
 private fun readSeries(
-    result: JSONObject, from: Instant, to: Instant, validValues: ClosedFloatingPointRange<Double>,
+    result: JSONObject, from: Instant, to: Instant, validValues: ClosedFloatingPointRange<Double>, checkFilesystem: Boolean,
 ): List<MetricPoint> {
     val frames = if (result.isNull("frames")) JSONArray() else result.getJSONArray("frames")
     var points = emptyList<MetricPoint>()
     for (index in 0 until frames.length()) {
-        val framePoints = readFrame(frames.getJSONObject(index), from, to, validValues)
+        val framePoints = readFrame(frames.getJSONObject(index), from, to, validValues, checkFilesystem)
         if (framePoints.isEmpty()) continue
         if (points.isNotEmpty()) throw JSONException("Expected one time series")
         points = framePoints
@@ -148,13 +160,21 @@ private fun readSeries(
 }
 
 private fun readFrame(
-    frame: JSONObject, from: Instant, to: Instant, validValues: ClosedFloatingPointRange<Double>,
+    frame: JSONObject, from: Instant, to: Instant, validValues: ClosedFloatingPointRange<Double>, checkFilesystem: Boolean,
 ): List<MetricPoint> {
     val fields = frame.getJSONObject("schema").getJSONArray("fields")
     val columns = frame.getJSONObject("data").getJSONArray("values")
     if (fields.length() == 0 && columns.length() == 0) return emptyList()
     val time = columns.getJSONArray(fields.indexOfType("time"))
-    val values = columns.getJSONArray(fields.indexOfType("number"))
+    val valueIndex = fields.indexOfType("number")
+    val values = columns.getJSONArray(valueIndex)
+    if (time.length() == 0 && values.length() == 0) return emptyList()
+    if (checkFilesystem) {
+        val labels = fields.getJSONObject(valueIndex).getJSONObject("labels")
+        if (ROOT_FILESYSTEM_LABELS.any { (key, value) -> labels.optString(key) != value }) {
+            throw JSONException("Unexpected filesystem labels")
+        }
+    }
     if (time.length() > GRAFANA_MAX_POINTS) throw JSONException("Too many samples")
 
     val bounds = from.toEpochMilli()..to.toEpochMilli()
@@ -170,7 +190,7 @@ private fun JSONArray.indexOfType(type: String): Int =
     (0 until length()).singleOrNull { getJSONObject(it).optString("type") == type }
         ?: throw JSONException("Unexpected data frame fields")
 
-private const val BYTES_PER_GIB = 1_073_741_824.0
+internal const val BYTES_PER_GIB = 1_073_741_824.0
 private val PERCENT = 0.0..100.0
 private val POSITIVE = 1.0..Double.MAX_VALUE
 private val NON_NEGATIVE = 0.0..Double.MAX_VALUE

@@ -5,6 +5,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.yogamonitor.data.ClientIdentity
 import dev.yogamonitor.data.ConnectionResult
+import dev.yogamonitor.data.DiskData
+import dev.yogamonitor.data.MetricGroup
 import dev.yogamonitor.data.GrafanaQueryPart
 import dev.yogamonitor.data.GrafanaDashboardResult
 import dev.yogamonitor.data.MetricReading
@@ -66,12 +68,22 @@ internal data class RamState(
     val error: String? = null,
 )
 
+internal data class DiskState(
+    val history: MetricHistory? = null,
+    val data: DiskData = DiskData(),
+    val updatedAt: Instant? = null,
+    val failed: Set<GrafanaQueryPart> = emptySet(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
 internal data class MonitorState(
     val settings: Settings,
     val range: HistoryRange = HistoryRange.ONE_HOUR,
     val snapshot: DashboardSnapshot? = null,
     val cpu: CpuState = CpuState(),
     val ram: RamState = RamState(),
+    val disk: DiskState = DiskState(),
     val credentialsRevision: Int = 0,
     val busy: Boolean = false,
     val message: String? = null,
@@ -91,7 +103,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
             if (it.range == range) it
             else it.copy(
                 range = range, snapshot = null,
-                cpu = it.cpu.copy(history = null), ram = it.ram.copy(history = null),
+                cpu = it.cpu.copy(history = null), ram = it.ram.copy(history = null), disk = it.disk.copy(history = null),
             )
         }
     }
@@ -102,19 +114,26 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         val revision = state.value.credentialsRevision
         val previousCpu = state.value.cpu
         val previousRam = state.value.ram
+        val previousDisk = state.value.disk
         mutableState.update {
-            it.copy(snapshot = snapshot, cpu = previousCpu.copy(loading = true), ram = previousRam.copy(loading = true))
+            it.copy(
+                snapshot = snapshot, cpu = previousCpu.copy(loading = true),
+                ram = previousRam.copy(loading = true), disk = previousDisk.copy(loading = true),
+            )
         }
-        fun failed(message: String) =
-            previousCpu.copy(loading = false, error = message) to previousRam.copy(loading = false, error = message)
+        fun failed(message: String) = Triple(
+            previousCpu.copy(loading = false, error = message),
+            previousRam.copy(loading = false, error = message),
+            previousDisk.copy(loading = false, error = message),
+        )
 
-        val (cpu, ram) = withSettingsErrors(onError = ::failed) {
+        val (cpu, ram, disk) = withSettingsErrors(onError = ::failed) {
             val saved = loadGrafanaCredentials()
             val query = GrafanaDashboardQuery(range, Instant.now())
             when (val result = grafana.queryDashboard(saved.url, saved.token, saved.identity, query)) {
                 is GrafanaDashboardResult.Data -> {
                     val updatedAt = Instant.now()
-                    val cpu = if (result.allReturnedFailed(isRam = false)) {
+                    val cpu = if (result.allReturnedFailed(MetricGroup.CPU)) {
                         previousCpu.copy(loading = false, error = "Grafana could not run the CPU queries.")
                     } else {
                         CpuState(
@@ -125,7 +144,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
                             failed = result.failed,
                         )
                     }
-                    val ram = if (result.allReturnedFailed(isRam = true)) {
+                    val ram = if (result.allReturnedFailed(MetricGroup.RAM)) {
                         previousRam.copy(loading = false, error = "Grafana could not run the RAM queries.")
                     } else {
                         RamState(
@@ -135,13 +154,23 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
                             failed = result.failed,
                         )
                     }
-                    cpu to ram
+                    val disk = if (result.allReturnedFailed(MetricGroup.DISK)) {
+                        previousDisk.copy(loading = false, error = "Grafana could not run the disk queries.")
+                    } else {
+                        DiskState(
+                            history = MetricHistory(query.from, query.to, query.step, null, result.disk.points),
+                            data = result.disk,
+                            updatedAt = updatedAt,
+                            failed = result.failed,
+                        )
+                    }
+                    Triple(cpu, ram, disk)
                 }
                 is GrafanaDashboardResult.Failure -> failed(result.reason.failureMessage())
             }
         }
         mutableState.update {
-            if (it.range == range && it.credentialsRevision == revision) it.copy(cpu = cpu, ram = ram) else it
+            if (it.range == range && it.credentialsRevision == revision) it.copy(cpu = cpu, ram = ram, disk = disk) else it
         }
     }
 
@@ -258,7 +287,9 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     }
 
     private fun clearLiveMetrics() {
-        mutableState.update { it.copy(cpu = CpuState(), ram = RamState(), credentialsRevision = it.credentialsRevision + 1) }
+        mutableState.update {
+            it.copy(cpu = CpuState(), ram = RamState(), disk = DiskState(), credentialsRevision = it.credentialsRevision + 1)
+        }
     }
 
     private suspend fun <T> withSettingsErrors(onError: (String) -> T, action: suspend () -> T): T = try {
