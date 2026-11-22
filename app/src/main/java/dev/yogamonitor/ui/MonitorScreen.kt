@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import dev.yogamonitor.data.GrafanaQueryPart
 import dev.yogamonitor.data.MetricReading
+import dev.yogamonitor.data.NETWORK_DEVICE
 import dev.yogamonitor.data.RefreshInterval
 import dev.yogamonitor.metrics.HistoryRange
 import dev.yogamonitor.metrics.Metric
@@ -168,6 +169,7 @@ private fun Dashboard(
         item(key = "CPU") { CpuCard(state.cpu) }
         item(key = "RAM") { RamCard(state.ram) }
         item(key = "Disk") { DiskCard(state.disk) }
+        item(key = "Network") { NetworkCard(state.network) }
         state.snapshot?.let { snapshot ->
             items(snapshot.metrics, key = { it.name }) { metric ->
                 Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
@@ -486,6 +488,73 @@ private fun CapacityValues(vararg values: Pair<String, Double?>) {
 }
 
 @Composable
+private fun NetworkCard(state: NetworkState) {
+    val history = state.history
+    val hasHistory = history?.series?.any { series -> series.points.any { it.value != null } } == true
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Network", style = MaterialTheme.typography.titleLarge)
+            Text("$NETWORK_DEVICE · 2-minute average", style = MaterialTheme.typography.bodySmall)
+            LiveMetricStatus(
+                "network", state.loading, state.updatedAt, state.error, state.rx != null || state.tx != null || hasHistory,
+            )
+            NetworkReadings(state)
+            LastSuccessfulUpdate(state.updatedAt)
+            if (history != null) {
+                Text("Network traffic history", style = MaterialTheme.typography.titleMedium)
+                Text("Requested step · ${history.step.seconds} s", style = MaterialTheme.typography.bodySmall)
+                if (GrafanaQueryPart.NETWORK_RX_HISTORY in state.failed) NetworkHistoryError("RX")
+                if (GrafanaQueryPart.NETWORK_TX_HISTORY in state.failed) NetworkHistoryError("TX")
+                if (hasHistory) {
+                    MetricChart(
+                        Metric("Network", MetricUnit.MEGABITS_PER_SECOND, history.series),
+                        history.from, history.to, gapAfterMillis = history.step.toMillis() * 3 / 2,
+                        showLatestValue = false,
+                    )
+                } else {
+                    Text("No network history available for this range.")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NetworkReadings(state: NetworkState) {
+    val now = rememberReadingTime(state.rx, state.tx)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        NetworkReading(
+            "Incoming (RX)", state.rx, MaterialTheme.colorScheme.primary, now,
+            GrafanaQueryPart.NETWORK_RX_LATEST in state.failed,
+        )
+        NetworkReading(
+            "Outgoing (TX)", state.tx, MaterialTheme.colorScheme.tertiary, now,
+            GrafanaQueryPart.NETWORK_TX_LATEST in state.failed,
+        )
+    }
+}
+
+@Composable
+private fun NetworkReading(label: String, reading: MetricReading?, color: Color, now: Instant, failed: Boolean) {
+    Column {
+        Text(label, style = MaterialTheme.typography.titleMedium)
+        Text(formatNetworkRate(reading?.value), color = color, style = MaterialTheme.typography.headlineSmall)
+        if (reading != null) {
+            val source = networkSourceStatus(reading, now)
+            Text(source.label, style = MaterialTheme.typography.bodySmall)
+            if (source.isStale) Text("Stale reading", color = MaterialTheme.colorScheme.error)
+        } else if (failed) {
+            Text("Latest query failed", color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+
+@Composable
+private fun NetworkHistoryError(direction: String) {
+    Text("$direction history query failed", color = MaterialTheme.colorScheme.error)
+}
+
+@Composable
 private fun LiveMetricStatus(metric: String, loading: Boolean, updatedAt: Instant?, error: String?, hasData: Boolean) {
     val source = if (error != null && hasData) "Previous data · Grafana" else "Live · Grafana"
     Text(source, style = MaterialTheme.typography.labelMedium)
@@ -550,7 +619,14 @@ private fun MetricChart(
         100.0
     } else {
         val maximum = metric.series.maxOfOrNull { series -> series.points.maxOfOrNull { it.value ?: 0.0 } ?: 0.0 }
-        (maximum?.times(1.1) ?: 0.0).coerceAtLeast(1.0)
+        if (metric.unit == MetricUnit.MEGABITS_PER_SECOND) {
+            networkChartCeiling(maximum ?: 0.0)
+        } else {
+            (maximum?.times(1.1) ?: 0.0).coerceAtLeast(1.0)
+        }
+    }
+    if (metric.unit == MetricUnit.MEGABITS_PER_SECOND) {
+        Text("Scale · 0–${formatNetworkRate(upper)}", style = MaterialTheme.typography.labelSmall)
     }
     if (showLatestValue) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -621,7 +697,7 @@ private fun formatValue(value: Double?, unit: MetricUnit): String {
     }.format(value)
     return when (unit) {
         MetricUnit.PERCENT -> "$number%"
-        MetricUnit.MEGABITS_PER_SECOND -> "$number Mb/s"
+        MetricUnit.MEGABITS_PER_SECOND -> formatNetworkRate(value)
         MetricUnit.COUNT -> number
     }
 }

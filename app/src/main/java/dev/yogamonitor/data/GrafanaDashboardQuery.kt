@@ -39,7 +39,13 @@ internal class GrafanaDashboardQuery(range: HistoryRange, val to: Instant) {
             .put(target(GrafanaQueryPart.DISK_SIZE, DISK_SIZE, false, SCRAPE_INTERVAL))
             .put(target(GrafanaQueryPart.DISK_FREE, DISK_FREE, false, SCRAPE_INTERVAL))
             .put(target(GrafanaQueryPart.DISK_AVAILABLE, DISK_AVAILABLE, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.DISK_SAMPLE_TIME, DISK_SAMPLE_TIME, false, SCRAPE_INTERVAL)),
+            .put(target(GrafanaQueryPart.DISK_SAMPLE_TIME, DISK_SAMPLE_TIME, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.NETWORK_RX_HISTORY, NETWORK_RX, true, step))
+            .put(target(GrafanaQueryPart.NETWORK_TX_HISTORY, NETWORK_TX, true, step))
+            .put(target(GrafanaQueryPart.NETWORK_RX_LATEST, NETWORK_RX, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.NETWORK_TX_LATEST, NETWORK_TX, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.NETWORK_RX_SAMPLE_TIME, NETWORK_RX_TIME, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.NETWORK_TX_SAMPLE_TIME, NETWORK_TX_TIME, false, SCRAPE_INTERVAL)),
         )
         .toString()
         .toRequestBody("application/json".toMediaType())
@@ -61,7 +67,7 @@ internal class GrafanaDashboardQuery(range: HistoryRange, val to: Instant) {
             .put("maxDataPoints", if (range) GRAFANA_MAX_POINTS else 1)
 }
 
-internal enum class MetricGroup { CPU, RAM, DISK }
+internal enum class MetricGroup { CPU, RAM, DISK, NETWORK }
 
 internal enum class GrafanaQueryPart(val ref: String, val group: MetricGroup = MetricGroup.CPU) {
     CPU_HISTORY("A"), CPU_LATEST("B"), CPU_AVERAGE("C"), CPU_SAMPLE_TIME("D"), CPU_AVERAGE_SAMPLE_TIME("E"),
@@ -70,6 +76,9 @@ internal enum class GrafanaQueryPart(val ref: String, val group: MetricGroup = M
     DISK_SIZE_HISTORY("K", MetricGroup.DISK), DISK_FREE_HISTORY("L", MetricGroup.DISK),
     DISK_AVAILABLE_HISTORY("M", MetricGroup.DISK), DISK_SIZE("N", MetricGroup.DISK),
     DISK_FREE("O", MetricGroup.DISK), DISK_AVAILABLE("P", MetricGroup.DISK), DISK_SAMPLE_TIME("Q", MetricGroup.DISK),
+    NETWORK_RX_HISTORY("R", MetricGroup.NETWORK), NETWORK_TX_HISTORY("S", MetricGroup.NETWORK),
+    NETWORK_RX_LATEST("T", MetricGroup.NETWORK), NETWORK_TX_LATEST("U", MetricGroup.NETWORK),
+    NETWORK_RX_SAMPLE_TIME("V", MetricGroup.NETWORK), NETWORK_TX_SAMPLE_TIME("W", MetricGroup.NETWORK),
 }
 
 internal const val GRAFANA_MAX_POINTS = 512
@@ -101,3 +110,16 @@ private const val DISK_SAMPLE_TIME = "(timestamp($DISK_SIZE) == timestamp($DISK_
 internal val ROOT_FILESYSTEM_LABELS = mapOf(
     "job" to JOB, "instance" to INSTANCE, "device" to DEVICE, "mountpoint" to MOUNTPOINT, "fstype" to FSTYPE,
 )
+
+internal const val NETWORK_DEVICE = "enp3s0"
+private const val ETHERNET = "$YOGA,device=\"$NETWORK_DEVICE\""
+private const val RX_COUNTER = "node_network_receive_bytes_total{$ETHERNET}"
+private const val TX_COUNTER = "node_network_transmit_bytes_total{$ETHERNET}"
+private const val RX_RATE = "rate($RX_COUNTER[2m])"
+private const val TX_RATE = "rate($TX_COUNTER[2m])"
+private const val NETWORK_RX = "$RX_RATE * 8 / 1000000"
+private const val NETWORK_TX = "$TX_RATE * 8 / 1000000"
+private const val NETWORK_RX_TIME = "timestamp($RX_COUNTER) and $RX_RATE"
+private const val NETWORK_TX_TIME = "timestamp($TX_COUNTER) and $TX_RATE"
+
+internal val ETHERNET_LABELS = mapOf("job" to JOB, "instance" to INSTANCE, "device" to NETWORK_DEVICE)
