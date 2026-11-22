@@ -1,6 +1,6 @@
 # Yoga Monitor Android
 
-A native Android companion for a self-hosted Grafana OSS instance on Yoga. Version 0.3.0 shows live CPU, RAM and root filesystem utilisation. The network and Docker panels are labeled **Sample data** and work offline.
+A native Android companion for a self-hosted Grafana OSS instance on Yoga. Version 0.4.0 shows live CPU, RAM, root filesystem and Ethernet traffic. The Docker panel is labeled **Sample data** and works offline.
 
 Choose a history range from 15 minutes to 24 hours. The default refresh interval is 15 seconds. Existing saved intervals are kept and can be changed in Settings. The dashboard loads on entry and when the range changes. Automatic refresh waits for the current request to finish before starting the interval and runs only while the dashboard is visible and the activity is resumed.
 
@@ -28,7 +28,7 @@ Android Keystore protects the AES-GCM key used to encrypt the saved token. The a
 
 ## Live CPU
 
-The app batches CPU, RAM and disk queries through `POST /api/ds/query` using the saved credentials and mTLS client. **Latest CPU utilisation** uses `irate(...[1m])`, which calculates the idle rate from the latest two samples per core before averaging across cores. **5-minute average** uses `rate(...[5m])` and stays separate. Both use Yoga's fixed Prometheus data source and Node Exporter filters. [Grafana Data Source API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/data_source/) · [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
+The app batches CPU, RAM, disk and network queries through `POST /api/ds/query` using the saved credentials and mTLS client. **Latest CPU utilisation** uses `irate(...[1m])`, which calculates the idle rate from the latest two samples per core before averaging across cores. **5-minute average** uses `rate(...[5m])` and stays separate. Both use Yoga's fixed Prometheus data source and Node Exporter filters. [Grafana Data Source API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/data_source/) · [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
 
 | History | Requested minimum step | Plotted value |
 | --- | --- | --- |
@@ -53,4 +53,10 @@ The RAM chart follows the dashboard range and the requested steps in the table a
 
 The disk chart follows the dashboard range and the requested steps in the CPU table. It uses the same calculation at each evaluation. The app validates filesystem labels and combines values only at matching evaluation times. Missing or incompatible chart inputs leave gaps. When all three gauges share a raw scrape timestamp, the panel can show its age and flag it as stale at 45 seconds. A partial disk query error leaves valid CPU and RAM results available.
 
-JUnit covers query construction, data-frame parsing, byte conversion, missing values, partial failures and the shared mTLS transport. To verify CPU expressions with synthetic scrapes, run `promtool test rules app/src/test/resources/promql/yoga-cpu.yml`. The v0.3.0 disk readings were verified against Grafana on a physical Android phone. CPU and RAM were also smoke-tested. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
+## Live network
+
+**Incoming (RX)** and **Outgoing (TX)** measure all traffic crossing Yoga's physical Ethernet interface `enp3s0`, including LAN activity. Each reading is a two-minute average from the respective cumulative byte counter. Prometheus `rate()` handles counter resets, and the app requests decimal megabits per second using `rate(counter[2m]) × 8 ÷ 1,000,000`. [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
+
+Both directions use the selected dashboard range and the requested steps in the CPU table. The chart uses a shared Mb/s scale based on the plotted data and leaves gaps for missing points. Each current reading has its own source counter sample age when available and is flagged stale at 45 seconds. A per-direction query error leaves the other direction's valid data available. A failed transport refresh retains the previous data with its previous-data label.
+
+JUnit covers query construction, data-frame parsing, precision, missing values, partial failures and the shared mTLS transport. Run `promtool test rules app/src/test/resources/promql/yoga-cpu.yml app/src/test/resources/promql/yoga-network.yml` for synthetic CPU and network checks. The v0.3.0 disk readings were verified against Grafana on a physical Android phone. The v0.4.0 network panel was verified on a physical Android phone. RX/TX activity closely followed Grafana during a qBittorrent download and NAS transfer. History-range switching and CPU/RAM/disk regression checks passed. No exact numerical accuracy comparison was recorded. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.

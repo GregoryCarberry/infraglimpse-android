@@ -100,7 +100,8 @@ class GrafanaClientTest {
         assertEquals("Bearer fixture-token", request.getHeader("Authorization"))
         assertEquals(credential.certificate, request.handshake?.peerCertificates?.firstOrNull())
         val targets = JSONObject(request.body.readUtf8()).getJSONArray("queries")
-        assertEquals(17, targets.length())
+        assertEquals(23, targets.length())
+        assertEquals("R", targets.getJSONObject(17).getString("refId"))
         assertEquals("G", targets.getJSONObject(6).getString("refId"))
         val target = targets.getJSONObject(0)
         assertEquals("afknuv48one9sc", target.getJSONObject("datasource").getString("uid"))
@@ -142,6 +143,27 @@ class GrafanaClientTest {
             assertEquals(42.5, result.ram.utilisation?.value)
             assertEquals(setOf(GrafanaQueryPart.DISK_FREE), result.failed)
         }
+
+    @Test
+    fun keepsValidTxOnAPartialRxFailureOverMutualTls() = withMutualTls { server, client, identity, credential ->
+        val end = Instant.parse("2026-01-02T12:00:00Z")
+        val labels = JSONObject(ETHERNET_LABELS)
+        val resultJson = """{"results":{"T":{"status":400,"error":"fixture RX failure"},
+            "U":{"status":200,"frames":[{"schema":{"fields":[{"type":"time"},{"type":"number","labels":$labels}]},
+            "data":{"values":[[${end.toEpochMilli()}],[0.075]]}}]}}}"""
+        server.enqueue(MockResponse().setResponseCode(400).setBody(resultJson))
+        val query = GrafanaDashboardQuery(HistoryRange.FIFTEEN_MINUTES, end)
+        val result = client.queryDashboard(server.url("/"), "fixture-token", identity, query)
+            as GrafanaDashboardResult.Data
+        assertEquals(0.075, result.network.tx.latest?.value)
+        assertNull(result.network.rx.latest)
+        assertEquals(setOf(GrafanaQueryPart.NETWORK_RX_LATEST), result.failed)
+        val request = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals(1, server.requestCount)
+        assertEquals("/api/ds/query", request.path)
+        assertEquals("Bearer fixture-token", request.getHeader("Authorization"))
+        assertEquals(credential.certificate, request.handshake?.peerCertificates?.firstOrNull())
+    }
 
     @Test
     fun refusesBearerWhenServerDoesNotNegotiateTheSelectedCertificate() =

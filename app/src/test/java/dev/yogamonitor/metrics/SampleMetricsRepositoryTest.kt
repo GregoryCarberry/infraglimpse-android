@@ -16,7 +16,7 @@ class SampleMetricsRepositoryTest {
             val snapshot = repository.load(range)
             assertEquals(now, snapshot.to)
             assertEquals(now.minus(range.duration), snapshot.from)
-            assertEquals(listOf("Network", "Docker"), snapshot.metrics.map { it.name })
+            assertEquals(listOf("Docker"), snapshot.metrics.map { it.name })
             snapshot.metrics.forEach { metric ->
                 metric.series.forEach { series ->
                     assertEquals(61, series.points.size)

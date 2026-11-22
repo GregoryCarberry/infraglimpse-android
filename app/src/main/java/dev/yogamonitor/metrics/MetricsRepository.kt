@@ -45,10 +45,6 @@ class SampleMetricsRepository(
             to = end,
             metrics = listOf(
                 Metric(
-                    "Network", MetricUnit.MEGABITS_PER_SECOND,
-                    listOf(series("Receive", 14.0, 12.0, 1.8), series("Transmit", 6.0, 5.0, 2.5)),
-                ),
-                Metric(
                     "Docker", MetricUnit.COUNT,
                     listOf(series("Running containers", 7.0, 1.0, 3.0).let { counts ->
                         counts.copy(points = counts.points.map { it.copy(value = it.value?.let(::round)) })

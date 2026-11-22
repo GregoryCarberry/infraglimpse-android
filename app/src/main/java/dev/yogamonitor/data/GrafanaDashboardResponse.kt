@@ -47,6 +47,7 @@ internal sealed interface GrafanaDashboardResult {
         val cpu: CpuData = CpuData(),
         val ram: RamData = RamData(),
         val disk: DiskData = DiskData(),
+        val network: NetworkData = NetworkData(),
         val failed: Set<GrafanaQueryPart> = emptySet(),
         val returned: Set<GrafanaQueryPart> = emptySet(),
     ) : GrafanaDashboardResult {
@@ -89,7 +90,12 @@ private fun readDashboardResults(results: JSONObject, query: GrafanaDashboardQue
                 failed += part
                 emptyList()
             } else {
-                readSeries(result, from, query.to, values, checkFilesystem = part.group == MetricGroup.DISK)
+                val requiredLabels = when (part.group) {
+                    MetricGroup.DISK -> ROOT_FILESYSTEM_LABELS
+                    MetricGroup.NETWORK -> ETHERNET_LABELS
+                    MetricGroup.CPU, MetricGroup.RAM -> emptyMap()
+                }
+                readSeries(result, from, query.to, values, requiredLabels)
             }
         } catch (_: JSONException) {
             failed += part
@@ -129,7 +135,19 @@ private fun readDashboardResults(results: JSONObject, query: GrafanaDashboardQue
         free = instant(GrafanaQueryPart.DISK_FREE, NON_NEGATIVE).toReading(diskSample, 300),
         available = instant(GrafanaQueryPart.DISK_AVAILABLE, NON_NEGATIVE).toReading(diskSample, 300),
     )
-    return GrafanaDashboardResult.Data(cpu, ram, disk, failed, returned)
+    val network = NetworkData(
+        rx = NetworkDirectionData(
+            points = read(GrafanaQueryPart.NETWORK_RX_HISTORY, query.from, NON_NEGATIVE),
+            latest = instant(GrafanaQueryPart.NETWORK_RX_LATEST, NON_NEGATIVE)
+                .toReading(instant(GrafanaQueryPart.NETWORK_RX_SAMPLE_TIME, POSITIVE), 120),
+        ),
+        tx = NetworkDirectionData(
+            points = read(GrafanaQueryPart.NETWORK_TX_HISTORY, query.from, NON_NEGATIVE),
+            latest = instant(GrafanaQueryPart.NETWORK_TX_LATEST, NON_NEGATIVE)
+                .toReading(instant(GrafanaQueryPart.NETWORK_TX_SAMPLE_TIME, POSITIVE), 120),
+        ),
+    )
+    return GrafanaDashboardResult.Data(cpu, ram, disk, network, failed, returned)
 }
 
 private fun MetricPoint?.toReading(timestamp: MetricPoint?, windowSeconds: Long): MetricReading? {
@@ -146,12 +164,12 @@ private fun JSONObject.hasError(): Boolean =
         (!isNull("status") && optInt("status", 0) !in 200..299)
 
 private fun readSeries(
-    result: JSONObject, from: Instant, to: Instant, validValues: ClosedFloatingPointRange<Double>, checkFilesystem: Boolean,
+    result: JSONObject, from: Instant, to: Instant, validValues: ClosedFloatingPointRange<Double>, requiredLabels: Map<String, String>,
 ): List<MetricPoint> {
     val frames = if (result.isNull("frames")) JSONArray() else result.getJSONArray("frames")
     var points = emptyList<MetricPoint>()
     for (index in 0 until frames.length()) {
-        val framePoints = readFrame(frames.getJSONObject(index), from, to, validValues, checkFilesystem)
+        val framePoints = readFrame(frames.getJSONObject(index), from, to, validValues, requiredLabels)
         if (framePoints.isEmpty()) continue
         if (points.isNotEmpty()) throw JSONException("Expected one time series")
         points = framePoints
@@ -160,7 +178,7 @@ private fun readSeries(
 }
 
 private fun readFrame(
-    frame: JSONObject, from: Instant, to: Instant, validValues: ClosedFloatingPointRange<Double>, checkFilesystem: Boolean,
+    frame: JSONObject, from: Instant, to: Instant, validValues: ClosedFloatingPointRange<Double>, requiredLabels: Map<String, String>,
 ): List<MetricPoint> {
     val fields = frame.getJSONObject("schema").getJSONArray("fields")
     val columns = frame.getJSONObject("data").getJSONArray("values")
@@ -169,10 +187,10 @@ private fun readFrame(
     val valueIndex = fields.indexOfType("number")
     val values = columns.getJSONArray(valueIndex)
     if (time.length() == 0 && values.length() == 0) return emptyList()
-    if (checkFilesystem) {
+    if (requiredLabels.isNotEmpty()) {
         val labels = fields.getJSONObject(valueIndex).getJSONObject("labels")
-        if (ROOT_FILESYSTEM_LABELS.any { (key, value) -> labels.optString(key) != value }) {
-            throw JSONException("Unexpected filesystem labels")
+        if (requiredLabels.any { (key, value) -> labels.optString(key) != value }) {
+            throw JSONException("Unexpected series labels")
         }
     }
     if (time.length() > GRAFANA_MAX_POINTS) throw JSONException("Too many samples")

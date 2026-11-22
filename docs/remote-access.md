@@ -23,4 +23,4 @@ If the app reports that TLS did not use the selected certificate, confirm the sa
 
 ## Verification limits
 
-The v0.1.0 native connection check and CPU display were verified on the phone. The v0.2.0 RAM panel was checked against Grafana on a physical Android phone, and the CPU panel was smoke-tested after the refactor. For v0.3.0, compare the **Root filesystem (/)** percentage and capacities with Grafana and check that the disk chart follows the selected range. Disk readings were compared with Grafana on a physical Android phone; disk history range-switching was also verified on the device.
+The native connection check and live CPU, RAM and disk panels were verified on a physical Android phone in prior releases. For v0.4.0, compare **Incoming (RX)** and **Outgoing (TX)** with the matching two-minute Grafana queries for `enp3s0` at the same evaluation time. Change the dashboard range and verify both history lines. Phone verification passed: RX/TX traffic and history closely followed Grafana during a qBittorrent download and NAS transfer. Network history range switching and CPU/RAM/disk regression checks also passed.

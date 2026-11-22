@@ -85,7 +85,7 @@ class GrafanaCpuQueryTest {
             GrafanaDashboardQuery(range, now).body().writeTo(buffer)
             val request = JSONObject(buffer.readUtf8())
             val targets = request.getJSONArray("queries")
-            assertEquals(17, targets.length())
+            assertEquals(23, targets.length())
             val target = targets.getJSONObject(0)
             assertEquals(now.minus(range.duration).toEpochMilli().toString(), request.getString("from"))
             assertEquals(end.toString(), request.getString("to"))
