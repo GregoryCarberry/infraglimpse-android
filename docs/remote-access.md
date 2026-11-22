@@ -9,6 +9,7 @@ Yoga has a Grafana HTTPS hostname protected by Cloudflare mTLS. The installed ph
 3. Tap **Select certificate** and choose the same installed credential in Android's KeyChain picker. Android grants the app access separately from Brave.
 4. Tap **Test saved connection**. A successful check shows **Client certificate and Grafana API access verified**. Close and reopen the app and repeat the check to verify that the selection persists.
 5. Return to the dashboard, select **15 min** and set refresh to **15 sec** if the app already has a saved interval. Check that the latest utilisation responds to a brief CPU spike and the five-minute average changes more slowly. Check the sample age, then switch to a longer range to see the labeled peak buckets.
+6. Compare the RAM percentage with Grafana Explore. Check the total, available and effective used readings in GiB, then change the range and confirm the RAM chart follows it.
 
 The app checks `GET /api/org/` so a successful connection includes an authenticated Grafana API response. A successful health check in a browser only verifies access to the health endpoint. [Grafana Organization API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/org/)
 
@@ -22,4 +23,4 @@ If the app reports that TLS did not use the selected certificate, confirm the sa
 
 ## Verification limits
 
-The native connection check and earlier live CPU display were verified on the phone. Local mTLS and synthetic Prometheus tests cover the revised requests and calculations. The latest utilisation, sample age and peak history in this build still need the phone check above.
+The v0.1.0 native connection check and CPU display were verified on the phone. Local mTLS tests cover the combined CPU and RAM request. The v0.2.0 RAM panel still needs the phone check above.

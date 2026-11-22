@@ -14,7 +14,7 @@ import org.junit.Test
 
 class GrafanaCpuQueryTest {
     private val now = Instant.parse("2026-01-02T12:00:00Z")
-    private val query = GrafanaCpuQuery(HistoryRange.FIFTEEN_MINUTES, now)
+    private val query = GrafanaDashboardQuery(HistoryRange.FIFTEEN_MINUTES, now)
     private val end = now.toEpochMilli()
 
     @Test
@@ -23,10 +23,10 @@ class GrafanaCpuQueryTest {
             times = "[$end, ${end - 15_000}, ${end + 1}]",
             values = "[37.5, 0, 90]",
         )
-        val result = parseCpuResponse(body, query)
+        val result = parseDashboardResponse(body, query)
         assertEquals(
-            CpuQueryResult.Data(listOf(MetricPoint(now.minusSeconds(15), 0.0), MetricPoint(now, 37.5))),
-            result,
+            CpuData(listOf(MetricPoint(now.minusSeconds(15), 0.0), MetricPoint(now, 37.5))),
+            (result as GrafanaDashboardResult.Data).cpu,
         )
     }
 
@@ -37,32 +37,32 @@ class GrafanaCpuQueryTest {
             """{"results":{"A":{"status":200}}}""",
             """{"results":{"A":{"frames":[]}}}""",
             responseFrame("[]", "[]"),
-        ).forEach { body -> assertEquals(CpuQueryResult.Data(emptyList()), parseCpuResponse(body, query)) }
+        ).forEach { body -> assertEquals(CpuData(), (parseDashboardResponse(body, query) as GrafanaDashboardResult.Data).cpu) }
     }
 
     @Test
     fun preservesNullNonNumericAndMissingMeasurementsAsGaps() {
-        val result = parseCpuResponse(
+        val result = parseDashboardResponse(
             responseFrame(
                 times = "[${end - 60_000}, ${end - 45_000}, ${end - 30_000}, ${end - 15_000}, $end, null]",
                 values = """[25, null, "NaN", 150]""",
             ),
             query,
-        ) as CpuQueryResult.Data
-        assertEquals(listOf(25.0, null, null, null, null), result.points.map { it.value })
-        assertEquals(now, result.points.last().time)
+        ) as GrafanaDashboardResult.Data
+        assertEquals(listOf(25.0, null, null, null, null), result.cpu.points.map { it.value })
+        assertEquals(now, result.cpu.points.last().time)
     }
 
     @Test
     fun doesNotTreatQueryErrorsOrMalformedResponsesAsSamples() {
         assertEquals(
-            CpuQueryResult.Failure(ConnectionResult.QUERY_ERROR),
-            parseCpuResponse("""{"error":"bad query"}""", query),
+            GrafanaDashboardResult.Failure(ConnectionResult.QUERY_ERROR),
+            parseDashboardResponse("""{"error":"bad query"}""", query),
         )
-        assertEquals(CpuQueryResult.Failure(ConnectionResult.UNEXPECTED_RESPONSE), parseCpuResponse("<html/>", query))
+        assertEquals(GrafanaDashboardResult.Failure(ConnectionResult.UNEXPECTED_RESPONSE), parseDashboardResponse("<html/>", query))
         assertEquals(
-            CpuQueryResult.Failure(ConnectionResult.QUERY_ERROR),
-            parseCpuResponse("""{"results":{"B":{"status":400},"C":{"status":400}}}""", query),
+            GrafanaDashboardResult.Failure(ConnectionResult.QUERY_ERROR),
+            parseDashboardResponse("""{"results":{"B":{"status":400},"C":{"status":400}}}""", query),
         )
         listOf(
             """{"status":500,"error":"upstream","frames":[]}""",
@@ -70,11 +70,10 @@ class GrafanaCpuQueryTest {
             """{"status":200,"error":"upstream"}""",
             """{"frames":[{}]}""",
         ).forEach { error ->
-            val result = parseCpuResponse("""{"results":{"B":$error,"C":${frame("[$end]", "[14]")}}}""", query)
-            assertEquals(
-                CpuQueryResult.Data(average = CpuReading(14.0, now), failed = setOf(CpuQueryPart.LATEST)),
-                result,
-            )
+            val result = parseDashboardResponse("""{"results":{"B":$error,"C":${frame("[$end]", "[14]")}}}""", query)
+            result as GrafanaDashboardResult.Data
+            assertEquals(CpuData(average = MetricReading(14.0, now)), result.cpu)
+            assertEquals(setOf(GrafanaQueryPart.CPU_LATEST), result.failed)
         }
     }
 
@@ -83,10 +82,10 @@ class GrafanaCpuQueryTest {
         val steps = listOf(15L, 15L, 60L, 300L)
         HistoryRange.entries.zip(steps).forEach { (range, seconds) ->
             val buffer = Buffer()
-            GrafanaCpuQuery(range, now).body().writeTo(buffer)
+            GrafanaDashboardQuery(range, now).body().writeTo(buffer)
             val request = JSONObject(buffer.readUtf8())
             val targets = request.getJSONArray("queries")
-            assertEquals(5, targets.length())
+            assertEquals(10, targets.length())
             val target = targets.getJSONObject(0)
             assertEquals(now.minus(range.duration).toEpochMilli().toString(), request.getString("from"))
             assertEquals(end.toString(), request.getString("to"))
@@ -159,13 +158,13 @@ class GrafanaCpuQueryTest {
 
     @Test
     fun peakHistoryDropsBucketsThatStartOutsideTheRequestedRange() {
-        val longQuery = GrafanaCpuQuery(HistoryRange.SIX_HOURS, now)
+        val longQuery = GrafanaDashboardQuery(HistoryRange.SIX_HOURS, now)
         val start = longQuery.from.toEpochMilli()
-        val result = parseCpuResponse(
+        val result = parseDashboardResponse(
             responseFrame("[$start, ${start + 60_000}, ${start + 120_000}]", "[99, 54, null]"),
             longQuery,
-        ) as CpuQueryResult.Data
-        assertEquals(listOf(54.0, null), result.points.map { it.value })
+        ) as GrafanaDashboardResult.Data
+        assertEquals(listOf(54.0, null), result.cpu.points.map { it.value })
     }
 
     private fun instantResponse(
@@ -173,7 +172,7 @@ class GrafanaCpuQueryTest {
         average: String,
         sample: Double?,
         sampleEvaluation: Long = end,
-    ): CpuQueryResult.Data = parseCpuResponse(
+    ): CpuData = (parseDashboardResponse(
         """{"results":{
             "A":${frame("[$end]", "[65]")},
             "B":${frame("[$end]", "[$latest]")},
@@ -182,7 +181,7 @@ class GrafanaCpuQueryTest {
             "E":${frame("[$sampleEvaluation]", "[$sample]")}
         }}""",
         query,
-    ) as CpuQueryResult.Data
+    ) as GrafanaDashboardResult.Data).cpu
 
     private fun responseFrame(times: String, values: String): String =
         """{"results":{"A":${frame(times, values)}}}"""

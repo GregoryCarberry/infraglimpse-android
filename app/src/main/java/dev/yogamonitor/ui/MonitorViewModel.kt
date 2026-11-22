@@ -5,11 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.yogamonitor.data.ClientIdentity
 import dev.yogamonitor.data.ConnectionResult
-import dev.yogamonitor.data.CpuQueryPart
-import dev.yogamonitor.data.CpuQueryResult
-import dev.yogamonitor.data.CpuReading
+import dev.yogamonitor.data.GrafanaQueryPart
+import dev.yogamonitor.data.GrafanaDashboardResult
+import dev.yogamonitor.data.MetricReading
+import dev.yogamonitor.data.RamData
 import dev.yogamonitor.data.GrafanaClient
-import dev.yogamonitor.data.GrafanaCpuQuery
+import dev.yogamonitor.data.GrafanaDashboardQuery
 import dev.yogamonitor.data.RefreshInterval
 import dev.yogamonitor.data.Settings
 import dev.yogamonitor.data.SettingsStore
@@ -38,7 +39,7 @@ import okhttp3.HttpUrl
 
 internal class CertificateSelection(val url: HttpUrl, val currentAlias: String?)
 
-internal data class CpuHistory(
+internal data class MetricHistory(
     val from: Instant,
     val to: Instant,
     val step: Duration,
@@ -47,11 +48,20 @@ internal data class CpuHistory(
 )
 
 internal data class CpuState(
-    val history: CpuHistory? = null,
-    val latest: CpuReading? = null,
-    val average: CpuReading? = null,
+    val history: MetricHistory? = null,
+    val latest: MetricReading? = null,
+    val average: MetricReading? = null,
     val updatedAt: Instant? = null,
-    val failed: Set<CpuQueryPart> = emptySet(),
+    val failed: Set<GrafanaQueryPart> = emptySet(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+internal data class RamState(
+    val history: MetricHistory? = null,
+    val data: RamData = RamData(),
+    val updatedAt: Instant? = null,
+    val failed: Set<GrafanaQueryPart> = emptySet(),
     val loading: Boolean = false,
     val error: String? = null,
 )
@@ -61,6 +71,7 @@ internal data class MonitorState(
     val range: HistoryRange = HistoryRange.ONE_HOUR,
     val snapshot: DashboardSnapshot? = null,
     val cpu: CpuState = CpuState(),
+    val ram: RamState = RamState(),
     val credentialsRevision: Int = 0,
     val busy: Boolean = false,
     val message: String? = null,
@@ -78,7 +89,10 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
     fun selectRange(range: HistoryRange) {
         mutableState.update {
             if (it.range == range) it
-            else it.copy(range = range, snapshot = null, cpu = it.cpu.copy(history = null))
+            else it.copy(
+                range = range, snapshot = null,
+                cpu = it.cpu.copy(history = null), ram = it.ram.copy(history = null),
+            )
         }
     }
 
@@ -86,25 +100,48 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         if (state.value.range != range) return@withLock
         val snapshot = metrics.load(range)
         val revision = state.value.credentialsRevision
-        val previous = state.value.cpu
-        mutableState.update { it.copy(snapshot = snapshot, cpu = previous.copy(loading = true)) }
-        val cpu = withSettingsErrors(onError = { previous.copy(loading = false, error = it) }) {
+        val previousCpu = state.value.cpu
+        val previousRam = state.value.ram
+        mutableState.update {
+            it.copy(snapshot = snapshot, cpu = previousCpu.copy(loading = true), ram = previousRam.copy(loading = true))
+        }
+        fun failed(message: String) =
+            previousCpu.copy(loading = false, error = message) to previousRam.copy(loading = false, error = message)
+
+        val (cpu, ram) = withSettingsErrors(onError = ::failed) {
             val saved = loadGrafanaCredentials()
-            val query = GrafanaCpuQuery(range, Instant.now())
-            when (val result = grafana.queryCpu(saved.url, saved.token, saved.identity, query)) {
-                is CpuQueryResult.Data -> CpuState(
-                    history = CpuHistory(query.from, query.to, query.step, query.peakBucket, result.points),
-                    latest = result.latest,
-                    average = result.average,
-                    updatedAt = Instant.now(),
-                    failed = result.failed,
-                )
-                is CpuQueryResult.Failure ->
-                    previous.copy(loading = false, error = result.reason.failureMessage())
+            val query = GrafanaDashboardQuery(range, Instant.now())
+            when (val result = grafana.queryDashboard(saved.url, saved.token, saved.identity, query)) {
+                is GrafanaDashboardResult.Data -> {
+                    val updatedAt = Instant.now()
+                    val cpu = if (result.allReturnedFailed(isRam = false)) {
+                        previousCpu.copy(loading = false, error = "Grafana could not run the CPU queries.")
+                    } else {
+                        CpuState(
+                            history = MetricHistory(query.from, query.to, query.step, query.peakBucket, result.cpu.points),
+                            latest = result.cpu.latest,
+                            average = result.cpu.average,
+                            updatedAt = updatedAt,
+                            failed = result.failed,
+                        )
+                    }
+                    val ram = if (result.allReturnedFailed(isRam = true)) {
+                        previousRam.copy(loading = false, error = "Grafana could not run the RAM queries.")
+                    } else {
+                        RamState(
+                            history = MetricHistory(query.from, query.to, query.step, null, result.ram.points),
+                            data = result.ram,
+                            updatedAt = updatedAt,
+                            failed = result.failed,
+                        )
+                    }
+                    cpu to ram
+                }
+                is GrafanaDashboardResult.Failure -> failed(result.reason.failureMessage())
             }
         }
         mutableState.update {
-            if (it.range == range && it.credentialsRevision == revision) it.copy(cpu = cpu) else it
+            if (it.range == range && it.credentialsRevision == revision) it.copy(cpu = cpu, ram = ram) else it
         }
     }
 
@@ -121,7 +158,7 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         }
         settingsAction {
             store.save(baseUrl, refresh, replacement, remove)
-            if (state.value.settings.baseUrl != baseUrl || replacement != null || remove) clearCpuHistory()
+            if (state.value.settings.baseUrl != baseUrl || replacement != null || remove) clearLiveMetrics()
             "Settings saved."
         }
     }
@@ -144,9 +181,9 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
 
     private suspend fun loadGrafanaCredentials(): SavedGrafanaCredentials {
         val url = parseGrafanaUrl(store.read().baseUrl)
-            ?: throw GrafanaSettingsException("Save a Grafana URL in Settings to load live CPU data.")
+            ?: throw GrafanaSettingsException("Save a Grafana URL in Settings to load live metrics.")
         val token = store.tokenFor(url.toString())
-            ?: throw GrafanaSettingsException("Save a Grafana Viewer token in Settings to load live CPU data.")
+            ?: throw GrafanaSettingsException("Save a Grafana Viewer token in Settings to load live metrics.")
         val identity = store.certificateAliasFor(url.toString())?.let { alias ->
             loadKeyChainIdentity(getApplication(), alias) ?: throw GrafanaSettingsException(CERTIFICATE_UNAVAILABLE)
         }
@@ -161,8 +198,8 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
             "Access was denied. Select a client certificate if the server requires one."
         }
         ConnectionResult.REDIRECTED -> "The server redirected the request. Check the base URL and access policy."
-        ConnectionResult.UNEXPECTED_RESPONSE -> "Grafana returned an unexpected CPU response."
-        ConnectionResult.QUERY_ERROR -> "Grafana could not run the CPU query. Check the Prometheus data source."
+        ConnectionResult.UNEXPECTED_RESPONSE -> "Grafana returned an unexpected metrics response."
+        ConnectionResult.QUERY_ERROR -> "Grafana could not run the metrics queries. Check the Prometheus data source."
         ConnectionResult.NETWORK_ERROR -> "Could not reach Grafana. Check the URL and network connection."
         ConnectionResult.TLS_ERROR -> "TLS failed. Check the server certificate and the gateway’s client certificate settings."
         ConnectionResult.SERVER_IDENTITY_ERROR -> "The server did not verify as the saved Grafana hostname."
@@ -196,14 +233,14 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         settingsAction {
             loadKeyChainIdentity(getApplication(), alias) ?: return@settingsAction CERTIFICATE_UNAVAILABLE
             store.saveCertificateAlias(selection.url.toString(), alias)
-            clearCpuHistory()
+            clearLiveMetrics()
             "Client certificate saved."
         }
     }
 
     fun clearClientCertificate() = settingsAction {
         store.saveCertificateAlias(store.read().baseUrl, null)
-        clearCpuHistory()
+        clearLiveMetrics()
         "Client certificate removed from Grafana settings."
     }
 
@@ -220,8 +257,8 @@ internal class MonitorViewModel(application: Application) : AndroidViewModel(app
         }
     }
 
-    private fun clearCpuHistory() {
-        mutableState.update { it.copy(cpu = CpuState(), credentialsRevision = it.credentialsRevision + 1) }
+    private fun clearLiveMetrics() {
+        mutableState.update { it.copy(cpu = CpuState(), ram = RamState(), credentialsRevision = it.credentialsRevision + 1) }
     }
 
     private suspend fun <T> withSettingsErrors(onError: (String) -> T, action: suspend () -> T): T = try {
