@@ -23,4 +23,4 @@ If the app reports that TLS did not use the selected certificate, confirm the sa
 
 ## Verification limits
 
-The v0.1.0 native connection check and CPU display were verified on the phone. The v0.2.0 RAM panel was checked against Grafana on a physical Android phone, and the CPU panel was smoke-tested after the refactor. For v0.3.0, compare the **Root filesystem (/)** percentage and capacities with Grafana and check that the disk chart follows the selected range. Disk readings were compared with Grafana on a physical Android phone; disk history range-switching remains to be confirmed.
+The v0.1.0 native connection check and CPU display were verified on the phone. The v0.2.0 RAM panel was checked against Grafana on a physical Android phone, and the CPU panel was smoke-tested after the refactor. For v0.3.0, compare the **Root filesystem (/)** percentage and capacities with Grafana and check that the disk chart follows the selected range. Disk readings were compared with Grafana on a physical Android phone; disk history range-switching was also verified on the device.
