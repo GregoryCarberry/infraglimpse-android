@@ -382,6 +382,23 @@ class MonitorViewModelTest {
     }
 
     @Test
+    fun reselectingTheSharedRangeKeepsLoadedHistoryWithNoNewRequests() = withMonitor {
+        model.selectRange(HistoryRange.SIX_HOURS)
+        enqueueRefresh()
+        refresh()
+        val before = model.state.value
+        val history = requireNotNull(before.cpu.history)
+        val requestCount = server.requestCount
+
+        model.selectRange(HistoryRange.SIX_HOURS)
+
+        assertEquals(HistoryRange.SIX_HOURS, model.state.value.range)
+        assertEquals(history, model.state.value.cpu.history)
+        assertEquals(before, model.state.value)
+        assertEquals(requestCount, server.requestCount)
+    }
+
+    @Test
     fun credentialChangesClearDockerAndSkipObsoleteResourceRequest() = withMonitor {
         enqueueRefresh()
         refresh()

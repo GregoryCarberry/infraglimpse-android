@@ -78,4 +78,26 @@ class CpuSummaryTest {
         assertEquals(RefreshStatus.PREVIOUS, retained.status)
         assertEquals(cpuSummary(live, now).latest, retained.latest)
     }
+
+    @Test
+    fun compactStatusLabelsDoNotReplaceTheFullIndicatorDescriptions() {
+        val labels = mapOf(
+            RefreshStatus.WAITING to "Waiting",
+            RefreshStatus.CURRENT to "Current",
+            RefreshStatus.STALE to "Stale",
+            RefreshStatus.PARTIAL to "Partial data",
+            RefreshStatus.UNVERIFIED to "Unverified",
+            RefreshStatus.PREVIOUS to "Previous data",
+            RefreshStatus.UNAVAILABLE to "Unavailable",
+            RefreshStatus.ERROR to "Refresh failed",
+        )
+        RefreshStatus.entries.forEach { status ->
+            val idle = CpuSummary("24%", "19%", status, refreshing = false)
+            val refreshing = idle.copy(refreshing = true)
+            assertEquals(labels.getValue(status), idle.statusLabel)
+            assertEquals(idle.statusLabel, refreshing.statusLabel)
+            assertTrue(idle.contentDescription.endsWith(status.description("CPU", refreshing = false)))
+            assertTrue(refreshing.contentDescription.endsWith(status.description("CPU", refreshing = true)))
+        }
+    }
 }

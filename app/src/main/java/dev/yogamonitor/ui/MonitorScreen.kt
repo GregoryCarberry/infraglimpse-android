@@ -185,37 +185,14 @@ private fun Dashboard(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Yoga", style = MaterialTheme.typography.headlineMedium)
-                }
-                OutlinedButton(onClick = onRefresh) { Text("Refresh") }
-            }
+        item(key = "Dashboard controls") {
+            MonitoringControls(state.range, onRangeSelected, onRefresh)
         }
-        item { HistoryRangeSelector(state.range, onRangeSelected) }
         item(key = "CPU") { CpuSummaryCard(state.cpu, onOpenCpu) }
         item(key = "RAM") { RamCard(state.ram) }
         item(key = "Disk") { DiskCard(state.disk) }
         item(key = "Network") { NetworkCard(state.network) }
         item(key = "Docker") { DockerCard(state.docker) }
-    }
-}
-
-@Composable
-private fun HistoryRangeSelector(selected: HistoryRange, onRangeSelected: (HistoryRange) -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        HistoryRange.entries.forEach { range ->
-            FilterChip(
-                selected = selected == range,
-                onClick = { onRangeSelected(range) },
-                label = { Text(range.label) },
-            )
-        }
     }
 }
 
@@ -234,17 +211,9 @@ private fun CpuDetailScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("History range", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(onClick = onRefresh) { Text("Refresh") }
-            }
+        item(key = "CPU controls") {
+            MonitoringControls(range, onRangeSelected, onRefresh)
         }
-        item { HistoryRangeSelector(range, onRangeSelected) }
         item(key = "CPU details") { CpuCard(state) }
     }
 }
