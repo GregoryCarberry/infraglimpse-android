@@ -63,12 +63,17 @@ internal fun MonitoringControls(
                 )
             }
         }
-        IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
-            Icon(
-                painter = painterResource(R.drawable.ic_refresh),
-                contentDescription = stringResource(R.string.refresh_monitoring_data),
-                modifier = Modifier.size(24.dp),
-            )
-        }
+        MonitoringRefreshButton(onRefresh)
+    }
+}
+
+@Composable
+internal fun MonitoringRefreshButton(onRefresh: () -> Unit) {
+    IconButton(onClick = onRefresh, modifier = Modifier.size(48.dp)) {
+        Icon(
+            painter = painterResource(R.drawable.ic_refresh),
+            contentDescription = stringResource(R.string.refresh_monitoring_data),
+            modifier = Modifier.size(24.dp),
+        )
     }
 }

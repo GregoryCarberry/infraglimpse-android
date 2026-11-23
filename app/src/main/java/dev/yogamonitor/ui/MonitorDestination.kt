@@ -25,11 +25,15 @@ internal sealed interface MonitorDestination {
         override val routeKey = "network"
     }
 
+    data object DockerInventory : Monitoring {
+        override val routeKey = "docker"
+    }
+
     data class Settings(val returnTo: Monitoring) : MonitorDestination
 
     fun backDestination(): Monitoring? = when (this) {
         Dashboard -> null
-        CpuDetails, RamDetails, DiskDetails, NetworkDetails -> Dashboard
+        CpuDetails, RamDetails, DiskDetails, NetworkDetails, DockerInventory -> Dashboard
         is Settings -> returnTo
     }
 
@@ -48,6 +52,7 @@ internal sealed interface MonitorDestination {
                 RamDetails.routeKey -> RamDetails
                 DiskDetails.routeKey -> DiskDetails
                 NetworkDetails.routeKey -> NetworkDetails
+                DockerInventory.routeKey -> DockerInventory
                 else -> return Dashboard
             }
             return if (route.startsWith(SETTINGS_PREFIX)) Settings(monitoring) else monitoring

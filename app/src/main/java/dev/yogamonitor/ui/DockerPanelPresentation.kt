@@ -20,6 +20,7 @@ internal data class DockerPanelPresentation(
     val error: String?,
     val counts: String?,
     val stateCounts: String?,
+    val completeness: String?,
     val notices: List<String>,
     val emptyMessage: String?,
     val inventorySourceUpdatedAt: Instant?,
@@ -28,6 +29,7 @@ internal data class DockerPanelPresentation(
 )
 
 internal data class DockerPanelRow(
+    val id: String,
     val name: String,
     val state: String,
     val cpu: DockerPanelReading,
@@ -71,10 +73,17 @@ internal fun dockerPanelPresentation(
         val unknown = it.size - running - stopped
         "$running running · $stopped stopped" + if (unknown > 0) " · $unknown unknown" else ""
     }
-    val notices = buildList {
-        if (view?.selection == DockerInventorySelection.TRUNCATED) {
-            add("Container list truncated.")
+    val completeness = when (view?.selection) {
+        DockerInventorySelection.COMPLETE -> if (previous || inventory != DockerInventoryStatus.FRESH) {
+            "Last reported list complete"
+        } else {
+            "Complete inventory"
         }
+        DockerInventorySelection.TRUNCATED -> "Container list truncated"
+        DockerInventorySelection.UNKNOWN -> "Inventory completeness unverified"
+        null -> null
+    }
+    val notices = buildList {
         if (inventory == DockerInventoryStatus.INCOMPLETE && state.error == null) {
             add("Grafana returned an incomplete or invalid inventory.")
         }
@@ -107,6 +116,7 @@ internal fun dockerPanelPresentation(
             DockerContainerState.UNKNOWN -> "State unknown"
         }
         DockerPanelRow(
+            container.id,
             container.name,
             if (container.currentState == null) "$observed · last observed" else observed,
             container.cpuPercentOfCore.present(format, "%"),
@@ -125,6 +135,7 @@ internal fun dockerPanelPresentation(
         error = state.error,
         counts = counts,
         stateCounts = stateCounts,
+        completeness = completeness,
         notices = notices,
         emptyMessage = emptyMessage,
         inventorySourceUpdatedAt = view?.inventoryLastSuccessAt?.takeUnless { it > now },

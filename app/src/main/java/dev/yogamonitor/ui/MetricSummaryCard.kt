@@ -64,11 +64,12 @@ internal fun MetricSummaryCard(
     refreshing: Boolean,
     description: String,
     onOpen: () -> Unit,
+    actionLabel: String = "View $metric details",
     readings: @Composable () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-            .clickable(onClickLabel = "View $metric details", role = Role.Button, onClick = onOpen)
+            .clickable(onClickLabel = actionLabel, role = Role.Button, onClick = onOpen)
             .clearAndSetSemantics { contentDescription = description },
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {

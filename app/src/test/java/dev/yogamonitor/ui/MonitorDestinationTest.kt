@@ -94,4 +94,17 @@ class MonitorDestinationTest {
         assertEquals(settings, restored)
         assertEquals(network, restored.backDestination())
     }
+
+    @Test
+    fun dockerInventoryAndItsSettingsReturnTargetSurviveRouteRestoration() {
+        val inventory = MonitorDestination.DockerInventory
+        assertEquals("docker", inventory.savedRoute())
+        assertEquals(inventory, MonitorDestination.restore(inventory.savedRoute()))
+        assertEquals(MonitorDestination.Dashboard, inventory.backDestination())
+        val settings = MonitorDestination.Settings(inventory)
+        assertEquals("settings/docker", settings.savedRoute())
+        val restored = MonitorDestination.restore(settings.savedRoute())
+        assertEquals(settings, restored)
+        assertEquals(inventory, restored.backDestination())
+    }
 }

@@ -100,6 +100,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
     val ramDetailListState = rememberLazyListState()
     val diskDetailListState = rememberLazyListState()
     val networkDetailListState = rememberLazyListState()
+    val dockerInventoryListState = rememberLazyListState()
     val current = destination
     val monitoringVisible = current is MonitorDestination.Monitoring
 
@@ -141,6 +142,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                             MonitorDestination.RamDetails -> "RAM details"
                             MonitorDestination.DiskDetails -> "Root disk details"
                             MonitorDestination.NetworkDetails -> "Network details"
+                            MonitorDestination.DockerInventory -> "Docker inventory"
                             is MonitorDestination.Settings -> "Settings"
                         })
                     },
@@ -168,6 +170,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                     onOpenRam = { navigate(MonitorDestination.RamDetails) },
                     onOpenDisk = { navigate(MonitorDestination.DiskDetails) },
                     onOpenNetwork = { navigate(MonitorDestination.NetworkDetails) },
+                    onOpenDocker = { navigate(MonitorDestination.DockerInventory) },
                     listState = dashboardListState, modifier = modifier,
                 )
                 MonitorDestination.CpuDetails -> MetricDetailScreen(
@@ -186,6 +189,10 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                     "Network", state.range, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) },
                     listState = networkDetailListState, modifier = modifier,
                 ) { NetworkCard(state.network) }
+                MonitorDestination.DockerInventory -> DockerInventoryScreen(
+                    state.docker, onRefresh = { manualRefresh.trySend(Unit) },
+                    listState = dockerInventoryListState, modifier = modifier,
+                )
             }
         }
     }
@@ -200,6 +207,7 @@ private fun Dashboard(
     onOpenRam: () -> Unit,
     onOpenDisk: () -> Unit,
     onOpenNetwork: () -> Unit,
+    onOpenDocker: () -> Unit,
     listState: LazyListState,
     modifier: Modifier,
 ) {
@@ -216,7 +224,7 @@ private fun Dashboard(
         item(key = "RAM") { RamSummaryCard(state.ram, onOpenRam) }
         item(key = "Disk") { DiskSummaryCard(state.disk, onOpenDisk) }
         item(key = "Network") { NetworkSummaryCard(state.network, onOpenNetwork) }
-        item(key = "Docker") { DockerCard(state.docker) }
+        item(key = "Docker") { DockerSummaryCard(state.docker, onOpenDocker) }
     }
 }
 
