@@ -35,6 +35,19 @@ internal enum class RefreshStatus(val label: String) {
     }
 }
 
+internal enum class SourceFreshness(val warning: String?) {
+    FRESH(null),
+    STALE("Stale reading"),
+    UNVERIFIED("Source age unverified"),
+}
+
+internal fun sourceFreshness(readings: List<MetricReading>, now: Instant): SourceFreshness? = when {
+    readings.any { it.sampleAge(now) != null && it.isStale(now) } -> SourceFreshness.STALE
+    readings.any { it.sampleAge(now) == null } -> SourceFreshness.UNVERIFIED
+    readings.isNotEmpty() -> SourceFreshness.FRESH
+    else -> null
+}
+
 internal fun metricRefreshStatus(
     readings: List<MetricReading>,
     now: Instant,
@@ -54,9 +67,10 @@ internal fun metricRefreshStatus(
             else -> RefreshStatus.UNAVAILABLE
         }
     }
-    if (readings.any { it.sampleAge(now) != null && it.isStale(now) }) return RefreshStatus.STALE
+    val freshness = sourceFreshness(readings, now)
+    if (freshness == SourceFreshness.STALE) return RefreshStatus.STALE
     if (queryFailed || !hasCompleteReadings || !hasHistory) return RefreshStatus.PARTIAL
-    if (readings.any { it.sampleAge(now) == null }) return RefreshStatus.UNVERIFIED
+    if (freshness == SourceFreshness.UNVERIFIED) return RefreshStatus.UNVERIFIED
     return RefreshStatus.CURRENT
 }
 

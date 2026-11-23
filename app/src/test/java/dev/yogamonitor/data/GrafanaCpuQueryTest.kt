@@ -2,6 +2,10 @@ package dev.yogamonitor.data
 
 import dev.yogamonitor.metrics.HistoryRange
 import dev.yogamonitor.metrics.MetricPoint
+import dev.yogamonitor.ui.CpuState
+import dev.yogamonitor.ui.MetricHistory
+import dev.yogamonitor.ui.RefreshStatus
+import dev.yogamonitor.ui.cpuStatus
 import java.time.Duration
 import java.time.Instant
 import okio.Buffer
@@ -102,8 +106,16 @@ class GrafanaCpuQueryTest {
             val latestExpr = "100 * (1 - avg(irate($idle[1m])))"
             assertEquals(latestExpr, latest.getString("expr"))
             assertEquals("100 * (1 - avg(rate($idle[5m])))", average.getString("expr"))
-            assertEquals("max(timestamp($idle) and irate($idle[1m]))", timestamp.getString("expr"))
-            assertEquals("max(timestamp($idle) and rate($idle[5m]))", averageTimestamp.getString("expr"))
+            assertEquals(
+                "min(timestamp($idle) and irate($idle[1m])) and " +
+                    "(count(timestamp($idle) and irate($idle[1m])) == count(irate($idle[1m])))",
+                timestamp.getString("expr"),
+            )
+            assertEquals(
+                "min(timestamp($idle) and rate($idle[5m])) and " +
+                    "(count(timestamp($idle) and rate($idle[5m])) == count(rate($idle[5m])))",
+                averageTimestamp.getString("expr"),
+            )
             val expectedHistory = if (seconds == 15L) latestExpr else "max_over_time(($latestExpr)[${seconds}s:15s])"
             assertEquals(expectedHistory, target.getString("expr"))
             listOf(latest, average, timestamp, averageTimestamp).forEach {
@@ -137,6 +149,37 @@ class GrafanaCpuQueryTest {
     }
 
     @Test
+    fun freshLatestAndStaleAverageKeepTheirValuesAndShowStaleStatus() {
+        val state = cpuStateWithTimestamps(
+            frame("[$end]", "[${end / 1_000.0}]"),
+            frame("[$end]", "[${(end - 60_000) / 1_000.0}]"),
+        )
+        val latest = requireNotNull(state.latest)
+        val average = requireNotNull(state.average)
+        assertEquals(54.0, latest.value, 0.0)
+        assertEquals(9.2, average.value, 0.0)
+        assertEquals(Duration.ZERO, latest.sampleAge(now))
+        assertEquals(Duration.ofSeconds(60), average.sampleAge(now))
+        assertEquals(RefreshStatus.STALE, cpuStatus(state, now))
+    }
+
+    @Test
+    fun absentGuardedTimestampKeepsBothReadingsAndLeavesFreshnessUnverified() {
+        val fresh = frame("[$end]", "[${end / 1_000.0}]")
+        for (empty in listOf(null, """{"status":200,"frames":[]}""", frame("[]", "[]"))) {
+            val missingLatest = cpuStateWithTimestamps(empty, fresh)
+            val missingAverage = cpuStateWithTimestamps(fresh, empty)
+            assertNull(requireNotNull(missingLatest.latest).sampleAt)
+            assertNull(requireNotNull(missingAverage.average).sampleAt)
+            for (state in listOf(missingLatest, missingAverage)) {
+                assertEquals(54.0, requireNotNull(state.latest).value, 0.0)
+                assertEquals(9.2, requireNotNull(state.average).value, 0.0)
+                assertEquals(RefreshStatus.UNVERIFIED, cpuStatus(state, now))
+            }
+        }
+    }
+
+    @Test
     fun missingLatestIsNotFilledFromAverageOrHistory() {
         val result = instantResponse(latest = "null", average = "9.2", sample = null)
         assertEquals(65.0, result.points.single().value)
@@ -165,6 +208,25 @@ class GrafanaCpuQueryTest {
             longQuery,
         ) as GrafanaDashboardResult.Data
         assertEquals(listOf(54.0, null), result.cpu.points.map { it.value })
+    }
+
+    private fun cpuStateWithTimestamps(latestTimestamp: String?, averageTimestamp: String?): CpuState {
+        val results = JSONObject().apply {
+            put("A", JSONObject(frame("[$end]", "[65]")))
+            put("B", JSONObject(frame("[$end]", "[54]")))
+            put("C", JSONObject(frame("[$end]", "[9.2]")))
+            latestTimestamp?.let { put("D", JSONObject(it)) }
+            averageTimestamp?.let { put("E", JSONObject(it)) }
+        }
+        val result = parseDashboardResponse(JSONObject().put("results", results).toString(), query)
+            as GrafanaDashboardResult.Data
+        return CpuState(
+            history = MetricHistory(query.from, query.to, query.step, query.peakBucket, result.cpu.points),
+            latest = result.cpu.latest,
+            average = result.cpu.average,
+            updatedAt = now,
+            failed = result.failed,
+        )
     }
 
     private fun instantResponse(

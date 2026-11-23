@@ -35,6 +35,8 @@ class RamStatusTest {
     fun anyKnownSourceAgeAtTheThresholdMakesRamStaleDespiteRecentEvaluation() {
         assertEquals(RefreshStatus.CURRENT, ramStatus(complete, now.plusSeconds(35).minusNanos(1)))
         val stale = latest.copy(sampleAt = now.minusSeconds(45))
+        assertEquals("Stale reading", sourceFreshness(listOf(latest, stale), now)?.warning)
+        assertEquals(SourceFreshness.FRESH, sourceFreshness(listOf(latest), now))
         listOf(
             data.copy(utilisation = stale),
             data.copy(total = data.total?.copy(sampleAt = stale.sampleAt)),
@@ -48,6 +50,24 @@ class RamStatusTest {
             val unverified = complete.copy(data = data.copy(utilisation = latest.copy(sampleAt = sampleAt)))
             assertEquals(RefreshStatus.UNVERIFIED, ramStatus(unverified, now))
         }
+    }
+
+    @Test
+    fun ramWithoutSourceTimesStaysUnverifiedAsItsEvaluationAgesAndDuringRefresh() {
+        val unknown = data.copy(
+            utilisation = latest.copy(sampleAt = null),
+            total = data.total?.copy(sampleAt = null),
+            available = data.available?.copy(sampleAt = null),
+        )
+        val ram = complete.copy(data = unknown, loading = true)
+        val readings = listOfNotNull(unknown.utilisation, unknown.total, unknown.available)
+        listOf(now.plusSeconds(44), now.plusSeconds(45), now.plusSeconds(90)).forEach { later ->
+            assertEquals(SourceFreshness.UNVERIFIED, sourceFreshness(readings, later))
+            val status = ramStatus(ram, later)
+            assertEquals(RefreshStatus.UNVERIFIED, status)
+            assertEquals("Refreshing RAM · Source freshness unverified", status.description("RAM", ram.loading))
+        }
+        assertEquals(RefreshStatus.PREVIOUS, ramStatus(ram.copy(error = "Fixture refresh failure"), now.plusSeconds(90)))
     }
 
     @Test

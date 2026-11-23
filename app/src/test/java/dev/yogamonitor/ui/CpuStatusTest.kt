@@ -58,6 +58,8 @@ class CpuStatusTest {
     @Test
     fun bothReadingsCanMakeTheCardStaleAtTheSourceAgeThreshold() {
         val staleReading = reading.copy(sampleAt = now.minusSeconds(45))
+        assertEquals("Stale reading", sourceFreshness(listOf(staleReading), now)?.warning)
+        assertEquals(SourceFreshness.FRESH, sourceFreshness(listOf(reading), now))
         assertEquals(RefreshStatus.STALE, cpuStatus(complete.copy(latest = staleReading), now))
         assertEquals(RefreshStatus.STALE, cpuStatus(complete.copy(average = staleReading), now))
         assertEquals(RefreshStatus.CURRENT, cpuStatus(complete, now.plusSeconds(35).minusNanos(1)))
@@ -71,6 +73,20 @@ class CpuStatusTest {
             RefreshStatus.UNVERIFIED,
             cpuStatus(complete.copy(average = reading.copy(sampleAt = now.plusSeconds(1))), now),
         )
+    }
+
+    @Test
+    fun cpuWithoutSourceTimeStaysUnverifiedAsItsEvaluationAgesAndDuringRefresh() {
+        val unknown = reading.copy(sampleAt = null)
+        val cpu = complete.copy(latest = unknown, average = unknown, loading = true)
+        listOf(now.plusSeconds(44), now.plusSeconds(45), now.plusSeconds(90)).forEach { later ->
+            assertEquals("Source age unverified", sourceFreshness(listOf(unknown), later)?.warning)
+            assertEquals("Prometheus sample age unavailable", cpuSampleAgeLabel(unknown, later))
+            val status = cpuStatus(cpu, later)
+            assertEquals(RefreshStatus.UNVERIFIED, status)
+            assertEquals("Refreshing CPU · Source freshness unverified", status.description("CPU", cpu.loading))
+        }
+        assertEquals(RefreshStatus.PREVIOUS, cpuStatus(cpu.copy(error = "Fixture refresh failure"), now.plusSeconds(90)))
     }
 
     @Test

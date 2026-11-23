@@ -376,15 +376,8 @@ private fun CpuReading(
     modifier: Modifier,
     primary: Boolean,
 ) {
-    val stale = reading?.isStale(now) == true
-    val age = reading?.sampleAge(now)
-    val quality = when {
-        queryError != null -> queryError
-        reading == null -> "Unavailable"
-        stale -> "Stale reading"
-        age == null -> "Source freshness unverified"
-        else -> ""
-    }
+    val freshness = sourceFreshness(listOfNotNull(reading), now)
+    val quality = queryError ?: if (reading == null) "Unavailable" else freshness?.warning.orEmpty()
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.titleMedium)
         Text(
@@ -394,8 +387,10 @@ private fun CpuReading(
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Text(
-            quality, style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2,
-            color = if (stale || queryError != null) MaterialTheme.colorScheme.error else Color.Unspecified,
+            quality, style = MaterialTheme.typography.bodySmall, minLines = 2,
+            color = if (freshness == SourceFreshness.STALE || queryError != null) {
+                MaterialTheme.colorScheme.error
+            } else Color.Unspecified,
         )
     }
 }
@@ -406,6 +401,7 @@ private fun RamCard(state: RamState) {
     val data = state.data
     val now = rememberReadingTime(data.utilisation, data.total, data.available)
     val status = ramStatus(state, now)
+    val freshness = sourceFreshness(listOfNotNull(data.utilisation, data.total, data.available), now)
     val historyFailed = GrafanaQueryPart.RAM_HISTORY in state.failed
     val historyMessage = when {
         historyFailed -> "History query failed"
@@ -415,7 +411,7 @@ private fun RamCard(state: RamState) {
     }
     val issues = listOfNotNull(
         state.error,
-        "Stale reading".takeIf { data.isStale(now) },
+        freshness?.takeIf { it == SourceFreshness.STALE }?.warning,
         "Latest utilisation query failed".takeIf { GrafanaQueryPart.RAM_LATEST in state.failed },
         when {
             GrafanaQueryPart.RAM_TOTAL in state.failed || GrafanaQueryPart.RAM_AVAILABLE in state.failed ->

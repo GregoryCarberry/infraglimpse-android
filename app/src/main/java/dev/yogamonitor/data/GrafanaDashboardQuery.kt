@@ -94,8 +94,14 @@ private const val FAST_IDLE = "irate($IDLE[1m])"
 private const val AVERAGE_IDLE = "rate($IDLE[5m])"
 private const val LATEST = "100 * (1 - avg($FAST_IDLE))"
 private const val AVERAGE = "100 * (1 - avg($AVERAGE_IDLE))"
-private const val SAMPLE_TIME = "max(timestamp($IDLE) and $FAST_IDLE)"
-private const val AVERAGE_SAMPLE_TIME = "max(timestamp($IDLE) and $AVERAGE_IDLE)"
+private val SAMPLE_TIME = cpuSampleTime(FAST_IDLE)
+private val AVERAGE_SAMPLE_TIME = cpuSampleTime(AVERAGE_IDLE)
+
+private fun cpuSampleTime(contributors: String): String {
+    val matched = "timestamp($IDLE) and $contributors"
+    return "min($matched) and (count($matched) == count($contributors))"
+}
+
 private const val RAM_TOTAL = "node_memory_MemTotal_bytes{$YOGA}"
 private const val RAM_AVAILABLE = "node_memory_MemAvailable_bytes{$YOGA}"
 private const val RAM_UTILISATION = "100 * (1 - $RAM_AVAILABLE / $RAM_TOTAL)"
