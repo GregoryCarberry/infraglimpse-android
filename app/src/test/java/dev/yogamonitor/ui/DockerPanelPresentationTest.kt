@@ -32,6 +32,7 @@ class DockerPanelPresentationTest {
         val updatedAt = now.minusSeconds(30)
         val panel = present(state(snapshot(web, database, lastInventoryAt = updatedAt)))
         assertEquals("Inventory current", panel.status)
+        assertEquals(RefreshStatus.CURRENT, panel.refreshStatus)
         assertFalse(panel.statusIsWarning)
         assertEquals("2 known · 2 displayed", panel.counts)
         assertEquals("1 running · 1 stopped", panel.stateCounts)
@@ -50,11 +51,14 @@ class DockerPanelPresentationTest {
     @Test
     fun initialLoadingDoesNotLookLikeAnEmptyInventoryAndRefreshKeepsRows() {
         val initial = present(DockerState(loading = true))
-        assertEquals("Loading Docker…", initial.loading)
+        assertEquals(RefreshStatus.WAITING, initial.refreshStatus)
+        assertEquals(present(DockerState()), initial)
+        assertEquals("Refreshing Docker", initial.refreshStatus.description("Docker", refreshing = true))
         assertNull(initial.counts)
         assertNull(initial.emptyMessage)
         val refreshing = present(state(snapshot(web)).copy(loading = true))
-        assertEquals("Refreshing Docker…", refreshing.loading)
+        assertEquals(RefreshStatus.CURRENT, refreshing.refreshStatus)
+        assertEquals(present(state(snapshot(web))), refreshing)
         assertEquals("Inventory current", refreshing.status)
         assertEquals(1, refreshing.rows.size)
     }
@@ -63,15 +67,18 @@ class DockerPanelPresentationTest {
     fun successfulEmptyInventoryIsDistinctFromFailedAndMalformedInventory() {
         val empty = present(state(snapshot()))
         assertEquals("Inventory current", empty.status)
+        assertEquals(RefreshStatus.CURRENT, empty.refreshStatus)
         assertEquals("0 known · 0 displayed", empty.counts)
         assertEquals("0 running · 0 stopped", empty.stateCounts)
         assertEquals("No containers in the current inventory.", empty.emptyMessage)
         val failed = present(DockerState().inaccessible("Grafana unavailable."))
         assertEquals("Inventory unavailable", failed.status)
+        assertEquals(RefreshStatus.ERROR, failed.refreshStatus)
         assertEquals("Grafana unavailable.", failed.error)
         assertNull(failed.emptyMessage)
         val malformed = present(state(snapshot(knownTotal = null, selection = DockerInventorySelection.UNKNOWN)))
         assertEquals("Inventory incomplete", malformed.status)
+        assertEquals(RefreshStatus.UNAVAILABLE, malformed.refreshStatus)
         assertEquals("Total unknown · 0 displayed", malformed.counts)
         assertNull(malformed.emptyMessage)
     }
@@ -80,9 +87,11 @@ class DockerPanelPresentationTest {
     fun cAdvisorReadingsAndInventoryBecomeStaleAtSeparateBoundaries() {
         val docker = state(snapshot(web))
         val current = present(docker, now.plusSeconds(90).minusMillis(1))
+        assertEquals(RefreshStatus.CURRENT, current.refreshStatus)
         assertNull(current.rows.single().cpu.status)
         val staleReadings = present(docker, now.plusSeconds(90))
         assertEquals("Inventory current", staleReadings.status)
+        assertEquals(RefreshStatus.STALE, staleReadings.refreshStatus)
         assertEquals("Running", staleReadings.rows.single().state)
         assertEquals("Stale", staleReadings.rows.single().cpu.status)
         assertEquals("Stale", staleReadings.rows.single().memory.status)
@@ -90,6 +99,7 @@ class DockerPanelPresentationTest {
         assertTrue(staleReadings.rows.single().memory.statusIsWarning)
         val staleInventory = present(docker, now.plusSeconds(180))
         assertEquals("Inventory stale", staleInventory.status)
+        assertEquals(RefreshStatus.STALE, staleInventory.refreshStatus)
         assertTrue(staleInventory.statusIsWarning)
         assertEquals("1 last known · 1 displayed", staleInventory.counts)
         assertNull(staleInventory.stateCounts)
@@ -103,6 +113,10 @@ class DockerPanelPresentationTest {
         )
         val panel = present(failed, now.plusSeconds(20))
         assertEquals("Inventory unavailable · Previous data", panel.status)
+        assertEquals(RefreshStatus.PREVIOUS, panel.refreshStatus)
+        val refreshing = present(failed.copy(loading = true), now.plusSeconds(20))
+        assertEquals(panel, refreshing)
+        assertEquals("Refreshing Docker · Previous data", refreshing.refreshStatus.description("Docker", refreshing = true))
         assertTrue(panel.statusIsWarning)
         assertEquals("2 last known · 2 displayed", panel.counts)
         assertEquals(now, panel.lastSuccessfulInventoryAt)
@@ -115,10 +129,12 @@ class DockerPanelPresentationTest {
     @Test
     fun truncatedAndIncompleteInventoriesDoNotImplyGlobalStateTotals() {
         val truncated = present(state(snapshot(web, knownTotal = 40, selection = DockerInventorySelection.TRUNCATED)))
+        assertEquals(RefreshStatus.PARTIAL, truncated.refreshStatus)
         assertEquals("40 known · 1 displayed", truncated.counts)
         assertTrue("Container list truncated." in truncated.notices)
         assertNull(truncated.stateCounts)
         val incomplete = present(state(snapshot(web, knownTotal = null, selection = DockerInventorySelection.UNKNOWN)))
+        assertEquals(RefreshStatus.PARTIAL, incomplete.refreshStatus)
         assertEquals("Inventory incomplete", incomplete.status)
         assertEquals("Total unknown · 1 displayed", incomplete.counts)
         assertEquals("Running · last observed", incomplete.rows.single().state)
@@ -133,6 +149,7 @@ class DockerPanelPresentationTest {
             issues = mapOf(DockerQueryPart.CPU to setOf(DockerQueryIssue.QUERY_ERROR)),
         )))
         assertEquals("Inventory current", panel.status)
+        assertEquals(RefreshStatus.PARTIAL, panel.refreshStatus)
         assertTrue("CPU query failed." in panel.notices)
         assertFalse("Memory query returned incomplete results." in panel.notices)
         assertEquals(DockerPanelReading("—", "Unavailable"), panel.rows.single().cpu)
@@ -146,6 +163,7 @@ class DockerPanelPresentationTest {
             issues = mapOf(DockerQueryPart.CPU_SAMPLE_TIME to setOf(DockerQueryIssue.MISSING_RESULT)),
         )))
         assertTrue("CPU source timestamps are incomplete." in panel.notices)
+        assertEquals(RefreshStatus.PARTIAL, panel.refreshStatus)
         assertEquals(DockerPanelReading("<0.1%", "Source time unverified"), panel.rows.single().cpu)
         assertEquals(DockerPanelReading("32 MiB", "Previous reading", statusIsWarning = true), panel.rows.single().memory)
     }
@@ -154,6 +172,7 @@ class DockerPanelPresentationTest {
     fun unverifiedInventoryAndExporterCannotMakeObservedValuesLookCurrent() {
         val unverifiedInventory = present(state(snapshot(web, lastInventoryAt = null)))
         assertEquals("Inventory freshness unverified", unverifiedInventory.status)
+        assertEquals(RefreshStatus.UNVERIFIED, unverifiedInventory.refreshStatus)
         assertEquals("Running · last observed", unverifiedInventory.rows.single().state)
         assertEquals("Current reading unverified", unverifiedInventory.rows.single().cpu.status)
         val clockMovedBack = present(state(snapshot(web)), now.minusSeconds(1))
@@ -161,9 +180,45 @@ class DockerPanelPresentationTest {
         assertNull(clockMovedBack.inventorySourceUpdatedAt)
         assertNull(clockMovedBack.lastSuccessfulInventoryAt)
         val exporterDown = present(state(snapshot(web, exporter = DockerExporterAvailability.DOWN)))
+        assertEquals(RefreshStatus.PARTIAL, exporterDown.refreshStatus)
         assertEquals("Running", exporterDown.rows.single().state)
         assertEquals("Current reading unverified", exporterDown.rows.single().cpu.status)
         assertTrue("cAdvisor is unavailable." in exporterDown.notices)
+    }
+
+    @Test
+    fun stoppedContainersAndVerifiedEmptyInventoryDoNotRequireResourceQueries() {
+        val stopped = present(state(snapshot(database, exporter = DockerExporterAvailability.DOWN)))
+        assertEquals(RefreshStatus.CURRENT, stopped.refreshStatus)
+        assertEquals("Stopped", stopped.rows.single().state)
+        assertEquals(DockerPanelReading("—", "Unavailable"), stopped.rows.single().cpu)
+        val empty = present(state(snapshot(exporter = DockerExporterAvailability.UNKNOWN)))
+        assertEquals(RefreshStatus.CURRENT, empty.refreshStatus)
+        val noState = present(state(snapshot(database.copy(state = DockerContainerState.UNKNOWN))))
+        assertEquals(RefreshStatus.PARTIAL, noState.refreshStatus)
+    }
+
+    @Test
+    fun retainedEmptyInventoryIsPreviousAndStaleEmptyInventoryIsStale() {
+        val empty = state(snapshot())
+        assertEquals(RefreshStatus.STALE, present(empty, now.plusSeconds(180)).refreshStatus)
+        val failed = present(empty.inaccessible("Could not reach Grafana."))
+        assertEquals(RefreshStatus.PREVIOUS, failed.refreshStatus)
+        assertEquals("No containers in the last inventory.", failed.emptyMessage)
+    }
+
+    @Test
+    fun incompleteResourceResultsKeepCurrentInventoryVisibleDuringRefresh() {
+        val missingMemory = state(snapshot(web.copy(memory = null))).copy(loading = true)
+        val panel = present(missingMemory)
+        assertEquals(RefreshStatus.PARTIAL, panel.refreshStatus)
+        assertEquals("Refreshing Docker · Partial data", panel.refreshStatus.description("Docker", refreshing = true))
+        val queryIssue = state(snapshot(web, issues = mapOf(DockerQueryPart.CPU to setOf(DockerQueryIssue.INVALID_FRAME))))
+        assertEquals(RefreshStatus.PARTIAL, present(queryIssue).refreshStatus)
+        val oldCpu = state(snapshot(web.copy(cpu = DockerResourceReading(3.0, now.minusSeconds(90))))).copy(loading = true)
+        val stale = present(oldCpu)
+        assertEquals("Inventory current", stale.status)
+        assertEquals("Refreshing Docker · Stale measurements", stale.refreshStatus.description("Docker", refreshing = true))
     }
 
     private fun present(state: DockerState, time: Instant = now) = dockerPanelPresentation(state, time, Locale.ROOT)

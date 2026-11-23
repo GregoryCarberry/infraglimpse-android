@@ -3,16 +3,17 @@ package dev.yogamonitor.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -27,17 +28,18 @@ internal fun DockerCard(state: DockerState) {
     val panel = remember(state, now) { dockerPanelPresentation(state, now) }
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Docker", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-            panel.status?.let {
-                Text(
-                    it, style = MaterialTheme.typography.labelMedium,
-                    color = if (panel.statusIsWarning) MaterialTheme.colorScheme.error else Color.Unspecified,
-                )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Docker", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                RefreshStatusIndicator("Docker", panel.refreshStatus, state.loading)
             }
-            if (panel.loading != null) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(panel.loading, style = MaterialTheme.typography.bodySmall)
-            }
+            Text(
+                panel.status, style = MaterialTheme.typography.labelMedium, minLines = 2,
+                color = if (panel.statusIsWarning) MaterialTheme.colorScheme.error else Color.Unspecified,
+            )
             if (panel.error != null) {
                 Text(
                     panel.error, Modifier.semantics { liveRegion = LiveRegionMode.Polite },

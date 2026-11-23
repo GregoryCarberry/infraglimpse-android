@@ -8,14 +8,15 @@ import dev.yogamonitor.data.DockerInventoryStatus
 import dev.yogamonitor.data.DockerQueryIssue
 import dev.yogamonitor.data.DockerQueryPart
 import dev.yogamonitor.data.DockerResourceView
+import dev.yogamonitor.data.DockerSnapshotView
 import java.text.NumberFormat
 import java.time.Instant
 import java.util.Locale
 
 internal data class DockerPanelPresentation(
-    val status: String?,
+    val status: String,
     val statusIsWarning: Boolean,
-    val loading: String?,
+    val refreshStatus: RefreshStatus,
     val error: String?,
     val counts: String?,
     val stateCounts: String?,
@@ -51,7 +52,7 @@ internal fun dockerPanelPresentation(
         DockerInventoryStatus.UNVERIFIED -> "Inventory freshness unverified"
         DockerInventoryStatus.UNAVAILABLE -> "Inventory unavailable"
         DockerInventoryStatus.INCOMPLETE -> "Inventory incomplete"
-        null -> if (state.loading) null else "No inventory received yet"
+        null -> "No inventory received yet"
     }
     val counts = view?.let {
         when {
@@ -120,7 +121,7 @@ internal fun dockerPanelPresentation(
     return DockerPanelPresentation(
         status = if (previous) "$inventoryLabel · Previous data" else inventoryLabel,
         statusIsWarning = previous || inventory == DockerInventoryStatus.STALE,
-        loading = if (!state.loading) null else if (view == null) "Loading Docker…" else "Refreshing Docker…",
+        refreshStatus = dockerRefreshStatus(view, inventory, state.error != null),
         error = state.error,
         counts = counts,
         stateCounts = stateCounts,
@@ -131,6 +132,43 @@ internal fun dockerPanelPresentation(
         rows = rows,
     )
 }
+
+private fun dockerRefreshStatus(
+    view: DockerSnapshotView?,
+    inventory: DockerInventoryStatus?,
+    failed: Boolean,
+): RefreshStatus {
+    if (view?.isRetained == true) return RefreshStatus.PREVIOUS
+    if (inventory == null) return RefreshStatus.WAITING
+    val unavailable = if (failed) RefreshStatus.ERROR else RefreshStatus.UNAVAILABLE
+    if (view == null) return unavailable
+    val complete = view.selection == DockerInventorySelection.COMPLETE && view.knownTotalContainers == view.displayedContainers
+    val knownEmpty = complete && view.knownTotalContainers == 0 &&
+        (inventory == DockerInventoryStatus.FRESH || inventory == DockerInventoryStatus.STALE)
+    if (view.containers.isEmpty() && !knownEmpty) return unavailable
+    when (inventory) {
+        DockerInventoryStatus.STALE -> return RefreshStatus.STALE
+        DockerInventoryStatus.UNVERIFIED -> return RefreshStatus.UNVERIFIED
+        DockerInventoryStatus.UNAVAILABLE, DockerInventoryStatus.INCOMPLETE -> return RefreshStatus.PARTIAL
+        DockerInventoryStatus.FRESH -> Unit
+    }
+
+    val running = view.containers.filter { it.currentState == DockerContainerState.RUNNING }
+    val resources = running.flatMap { listOf(it.cpuPercentOfCore, it.memoryWorkingSetMiB) }
+    if (resources.any { it.freshness == DockerFreshness.STALE }) return RefreshStatus.STALE
+    val unknownState = view.containers.any { it.currentState == null || it.currentState == DockerContainerState.UNKNOWN }
+    if (!complete || failed || unknownState) return RefreshStatus.PARTIAL
+    if (running.isNotEmpty()) {
+        val resourceQueryFailed = view.resourceFailure != null || view.issues.keys.any { it in resourceQueries }
+        if (resourceQueryFailed || resources.any { it.currentValue == null }) return RefreshStatus.PARTIAL
+    }
+    return RefreshStatus.CURRENT
+}
+
+private val resourceQueries = setOf(
+    DockerQueryPart.CPU, DockerQueryPart.CPU_SAMPLE_TIME,
+    DockerQueryPart.MEMORY, DockerQueryPart.MEMORY_SAMPLE_TIME,
+)
 
 private fun DockerResourceView.present(format: NumberFormat, unit: String): DockerPanelReading {
     val value = currentValue ?: lastObservedValue ?: return DockerPanelReading("—", "Unavailable")

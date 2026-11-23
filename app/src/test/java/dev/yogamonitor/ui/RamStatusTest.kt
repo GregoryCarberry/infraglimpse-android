@@ -1,0 +1,87 @@
+package dev.yogamonitor.ui
+
+import dev.yogamonitor.data.GrafanaQueryPart
+import dev.yogamonitor.data.MetricReading
+import dev.yogamonitor.data.RamData
+import dev.yogamonitor.metrics.MetricPoint
+import java.time.Duration
+import java.time.Instant
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class RamStatusTest {
+    private val now = Instant.parse("2026-01-02T12:00:00Z")
+    private val latest = MetricReading(50.0, now, now.minusSeconds(10))
+    private val data = RamData(
+        utilisation = latest,
+        total = latest.copy(value = 4_000_000_000.0),
+        available = latest.copy(value = 2_000_000_000.0),
+    )
+    private val history = MetricHistory(
+        now.minusSeconds(60), now, Duration.ofSeconds(15), null, listOf(MetricPoint(now, 50.0)),
+    )
+    private val complete = RamState(history = history, data = data, updatedAt = now)
+
+    @Test
+    fun completeFreshMeasurementsAreCurrentEvenWhenAnotherPanelFails() {
+        assertEquals(RefreshStatus.CURRENT, ramStatus(complete, now))
+        assertEquals(
+            RefreshStatus.CURRENT,
+            ramStatus(complete.copy(failed = setOf(GrafanaQueryPart.CPU_LATEST)), now),
+        )
+    }
+
+    @Test
+    fun anyKnownSourceAgeAtTheThresholdMakesRamStaleDespiteRecentEvaluation() {
+        assertEquals(RefreshStatus.CURRENT, ramStatus(complete, now.plusSeconds(35).minusNanos(1)))
+        val stale = latest.copy(sampleAt = now.minusSeconds(45))
+        listOf(
+            data.copy(utilisation = stale),
+            data.copy(total = data.total?.copy(sampleAt = stale.sampleAt)),
+            data.copy(available = data.available?.copy(sampleAt = stale.sampleAt)),
+        ).forEach { assertEquals(RefreshStatus.STALE, ramStatus(complete.copy(data = it), now)) }
+    }
+
+    @Test
+    fun missingOrFutureSourceTimestampCannotEstablishFreshness() {
+        listOf(null, now.plusSeconds(1)).forEach { sampleAt ->
+            val unverified = complete.copy(data = data.copy(utilisation = latest.copy(sampleAt = sampleAt)))
+            assertEquals(RefreshStatus.UNVERIFIED, ramStatus(unverified, now))
+        }
+    }
+
+    @Test
+    fun missingReadingsIncompatibleCapacityEmptyHistoryAndFailedQueriesArePartial() {
+        listOf(
+            complete.copy(data = data.copy(utilisation = null)),
+            complete.copy(data = data.copy(total = null)),
+            complete.copy(data = data.copy(available = data.available?.copy(evaluatedAt = now.minusSeconds(15)))),
+            complete.copy(history = history.copy(points = listOf(MetricPoint(now, null)))),
+            complete.copy(failed = setOf(GrafanaQueryPart.RAM_HISTORY)),
+            complete.copy(failed = setOf(GrafanaQueryPart.RAM_SAMPLE_TIME)),
+            RamState(history = history, updatedAt = now),
+        ).forEach { assertEquals(RefreshStatus.PARTIAL, ramStatus(it, now)) }
+    }
+
+    @Test
+    fun failedRefreshKeepsPreviousDataIncludingHistoryOnlyAndAnnouncesItDuringRetry() {
+        val failure = "Test connection error"
+        val retained = complete.copy(error = failure, loading = true)
+        val status = ramStatus(retained, now)
+        assertEquals(RefreshStatus.PREVIOUS, status)
+        assertEquals("Refreshing RAM · Previous data", status.description("RAM", retained.loading))
+        assertEquals(RefreshStatus.PREVIOUS, ramStatus(retained, now.plusSeconds(90)))
+        assertEquals(RefreshStatus.PREVIOUS, ramStatus(RamState(history = history, error = failure), now))
+    }
+
+    @Test
+    fun initialSuccessfulEmptyAndFailedEmptyStatesAreDistinct() {
+        assertEquals(RefreshStatus.WAITING, ramStatus(RamState(loading = true), now))
+        assertEquals(RefreshStatus.UNAVAILABLE, ramStatus(RamState(updatedAt = now), now))
+        assertEquals(RefreshStatus.ERROR, ramStatus(RamState(error = "Test connection error"), now))
+        assertEquals(
+            RefreshStatus.ERROR,
+            ramStatus(RamState(updatedAt = now, failed = setOf(GrafanaQueryPart.RAM_LATEST)), now),
+        )
+    }
+}
