@@ -351,18 +351,25 @@ class MonitorViewModelTest {
     fun rangeChangesClearOnlyHistoryAndDockerRemainsInstantOnly() = withMonitor {
         enqueueRefresh()
         refresh()
-        val docker = model.state.value.docker
-        assertNotNull(model.state.value.cpu.history)
+        val before = model.state.value
+        assertNotNull(before.cpu.history)
         model.selectRange(HistoryRange.ONE_DAY)
+        assertEquals(HistoryRange.ONE_DAY, model.state.value.range)
+        assertEquals(before.cpu.latest, model.state.value.cpu.latest)
+        assertEquals(before.cpu.average, model.state.value.cpu.average)
         assertNull(model.state.value.cpu.history)
         assertNull(model.state.value.ram.history)
         assertNull(model.state.value.disk.history)
         assertNull(model.state.value.network.history)
-        assertEquals(docker, model.state.value.docker)
+        assertEquals(before.docker, model.state.value.docker)
         enqueueRefresh()
         refresh()
         val history = requireNotNull(model.state.value.cpu.history)
         assertEquals(HistoryRange.ONE_DAY.duration, java.time.Duration.between(history.from, history.to))
+        val state = model.state.value
+        assertEquals(history.from, state.ram.history?.from)
+        assertEquals(history.from, state.disk.history?.from)
+        assertEquals(history.from, state.network.history?.from)
         repeat(6) { index ->
             val request = JSONObject(requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8())
             if (index % 3 != 0) {

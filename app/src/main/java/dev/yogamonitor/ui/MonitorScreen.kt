@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -40,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -79,34 +82,46 @@ import java.time.format.FormatStyle
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 
+private val monitorDestinationSaver = Saver<MonitorDestination, String>(
+    save = { it.savedRoute() },
+    restore = MonitorDestination::restore,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var destination by rememberSaveable(stateSaver = monitorDestinationSaver) {
+        mutableStateOf<MonitorDestination>(MonitorDestination.Dashboard)
+    }
+    val dashboardListState = rememberLazyListState()
+    val cpuDetailListState = rememberLazyListState()
+    val current = destination
+    val monitoringVisible = current is MonitorDestination.Monitoring
 
     val range = state.range
     val interval = state.settings.refresh
-    val manualRefresh = remember(lifecycle, showSettings, range, interval, state.credentialsRevision) {
+    val manualRefresh = remember(lifecycle, monitoringVisible, range, interval, state.credentialsRevision) {
         // Accept taps only while the scheduler is waiting for its next refresh.
         Channel<Unit>(Channel.RENDEZVOUS)
     }
 
     LaunchedEffect(manualRefresh) {
-        if (!showSettings) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        if (monitoringVisible) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             refreshDashboard(interval.seconds?.times(1_000), manualRefresh, SystemClock::elapsedRealtime) {
                 model.refresh(range)
             }
         }
     }
 
-    fun toggleSettings() {
+    fun navigate(next: MonitorDestination) {
         model.clearMessage()
-        showSettings = !showSettings
+        destination = next
     }
 
-    BackHandler(showSettings) { toggleSettings() }
+    val backDestination = current.backDestination()
+    BackHandler(enabled = backDestination != null) { backDestination?.let(::navigate) }
     val colors = if (isSystemInDarkTheme()) {
         darkColorScheme(primary = Color(0xFF80DBBF), tertiary = Color(0xFFBFC5FF))
     } else {
@@ -116,20 +131,40 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(if (showSettings) "Settings" else "Yoga Monitor") },
+                    title = {
+                        Text(when (current) {
+                            MonitorDestination.Dashboard -> "Yoga Monitor"
+                            MonitorDestination.CpuDetails -> "CPU details"
+                            is MonitorDestination.Settings -> "Settings"
+                        })
+                    },
+                    navigationIcon = {
+                        backDestination?.let { target ->
+                            TextButton(onClick = { navigate(target) }) { Text("Back") }
+                        }
+                    },
                     actions = {
-                        TextButton(onClick = ::toggleSettings) {
-                            Text(if (showSettings) "Dashboard" else "Settings")
+                        if (current is MonitorDestination.Monitoring) {
+                            TextButton(onClick = { navigate(MonitorDestination.Settings(current)) }) {
+                                Text("Settings")
+                            }
                         }
                     },
                 )
             },
         ) { padding ->
             val modifier = Modifier.fillMaxSize().padding(padding)
-            if (showSettings) {
-                SettingsScreen(state, model, selectClientCertificate, modifier)
-            } else {
-                Dashboard(state, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) }, modifier = modifier)
+            when (current) {
+                is MonitorDestination.Settings -> SettingsScreen(state, model, selectClientCertificate, modifier)
+                MonitorDestination.Dashboard -> Dashboard(
+                    state, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) },
+                    onOpenCpu = { navigate(MonitorDestination.CpuDetails) },
+                    listState = dashboardListState, modifier = modifier,
+                )
+                MonitorDestination.CpuDetails -> CpuDetailScreen(
+                    state.cpu, state.range, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) },
+                    listState = cpuDetailListState, modifier = modifier,
+                )
             }
         }
     }
@@ -140,10 +175,13 @@ private fun Dashboard(
     state: MonitorState,
     onRangeSelected: (HistoryRange) -> Unit,
     onRefresh: () -> Unit,
+    onOpenCpu: () -> Unit,
+    listState: LazyListState,
     modifier: Modifier,
 ) {
     LazyColumn(
         modifier = modifier,
+        state = listState,
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -159,22 +197,55 @@ private fun Dashboard(
                 OutlinedButton(onClick = onRefresh) { Text("Refresh") }
             }
         }
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HistoryRange.entries.forEach { range ->
-                    FilterChip(
-                        selected = state.range == range,
-                        onClick = { onRangeSelected(range) },
-                        label = { Text(range.label) },
-                    )
-                }
-            }
-        }
-        item(key = "CPU") { CpuCard(state.cpu) }
+        item { HistoryRangeSelector(state.range, onRangeSelected) }
+        item(key = "CPU") { CpuSummaryCard(state.cpu, onOpenCpu) }
         item(key = "RAM") { RamCard(state.ram) }
         item(key = "Disk") { DiskCard(state.disk) }
         item(key = "Network") { NetworkCard(state.network) }
         item(key = "Docker") { DockerCard(state.docker) }
+    }
+}
+
+@Composable
+private fun HistoryRangeSelector(selected: HistoryRange, onRangeSelected: (HistoryRange) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        HistoryRange.entries.forEach { range ->
+            FilterChip(
+                selected = selected == range,
+                onClick = { onRangeSelected(range) },
+                label = { Text(range.label) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun CpuDetailScreen(
+    state: CpuState,
+    range: HistoryRange,
+    onRangeSelected: (HistoryRange) -> Unit,
+    onRefresh: () -> Unit,
+    listState: LazyListState,
+    modifier: Modifier,
+) {
+    LazyColumn(
+        modifier = modifier,
+        state = listState,
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("History range", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                OutlinedButton(onClick = onRefresh) { Text("Refresh") }
+            }
+        }
+        item { HistoryRangeSelector(range, onRangeSelected) }
+        item(key = "CPU details") { CpuCard(state) }
     }
 }
 
@@ -643,7 +714,7 @@ private fun SampleAge(reading: MetricReading?, now: Instant, minLines: Int = 1) 
 }
 
 @Composable
-private fun rememberReadingTime(vararg readings: MetricReading?): Instant =
+internal fun rememberReadingTime(vararg readings: MetricReading?): Instant =
     rememberDashboardTime(readings.any { it != null }, *readings)
 
 @Composable
@@ -752,7 +823,7 @@ private val timeLabel: DateTimeFormatter =
 private val preciseTimeLabel: DateTimeFormatter =
     DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT, FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
 
-private fun formatValue(value: Double?, unit: MetricUnit): String {
+internal fun formatValue(value: Double?, unit: MetricUnit): String {
     if (value == null) return "Unavailable"
     return when (unit) {
         MetricUnit.PERCENT -> "${NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }.format(value)}%"

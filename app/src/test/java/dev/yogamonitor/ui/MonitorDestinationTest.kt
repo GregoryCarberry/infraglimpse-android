@@ -1,0 +1,58 @@
+package dev.yogamonitor.ui
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class MonitorDestinationTest {
+    @Test
+    fun rootDashboardLeavesSystemBackToAndroid() {
+        assertNull(MonitorDestination.Dashboard.backDestination())
+    }
+
+    @Test
+    fun settingsReturnsToItsMonitoringDestination() {
+        val settings = MonitorDestination.Settings(MonitorDestination.Dashboard)
+        assertEquals(MonitorDestination.Dashboard, settings.backDestination())
+    }
+
+    @Test
+    fun savedRoutesRestoreTheDestinationAndSettingsReturnTarget() {
+        val dashboard = MonitorDestination.Dashboard
+        val settings = MonitorDestination.Settings(dashboard)
+        assertEquals("dashboard", dashboard.savedRoute())
+        assertEquals("settings/dashboard", settings.savedRoute())
+        assertEquals(dashboard, MonitorDestination.restore(dashboard.savedRoute()))
+        val restored = MonitorDestination.restore(settings.savedRoute())
+        assertEquals(settings, restored)
+        assertEquals(dashboard, restored.backDestination())
+    }
+
+    @Test
+    fun invalidSavedRoutesFallBackToRootDashboard() {
+        for (route in listOf("", "settings", "settings/", "settings/settings/dashboard", "settings/missing", "missing")) {
+            val restored = MonitorDestination.restore(route)
+            assertEquals(MonitorDestination.Dashboard, restored)
+            assertNull(restored.backDestination())
+        }
+    }
+
+    @Test
+    fun cpuDetailsRestoreAndReturnToDashboard() {
+        val cpu = MonitorDestination.CpuDetails
+        assertEquals("cpu", cpu.savedRoute())
+        assertEquals(cpu, MonitorDestination.restore(cpu.savedRoute()))
+        assertEquals(MonitorDestination.Dashboard, cpu.backDestination())
+    }
+
+    @Test
+    fun restoringSettingsFromCpuReturnsToCpuThenDashboard() {
+        val settings = MonitorDestination.Settings(MonitorDestination.CpuDetails)
+        assertEquals("settings/cpu", settings.savedRoute())
+        val restored = MonitorDestination.restore(settings.savedRoute())
+        assertEquals(settings, restored)
+        val cpu = restored.backDestination()
+        assertEquals(MonitorDestination.CpuDetails, cpu)
+        assertEquals(MonitorDestination.Dashboard, cpu?.backDestination())
+    }
+}
