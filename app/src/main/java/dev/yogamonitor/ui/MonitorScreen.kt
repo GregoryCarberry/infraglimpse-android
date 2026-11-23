@@ -1,5 +1,7 @@
 package dev.yogamonitor.ui
 
+import android.os.SystemClock
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -36,7 +38,6 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -72,6 +73,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,16 +83,16 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var showSettings by rememberSaveable { mutableStateOf(false) }
 
-    var refreshRequest by remember { mutableIntStateOf(0) }
     val range = state.range
     val interval = state.settings.refresh
+    val manualRefresh = remember(lifecycle, showSettings, range, interval, state.credentialsRevision) {
+        // Accept taps only while the scheduler is waiting for its next refresh.
+        Channel<Unit>(Channel.RENDEZVOUS)
+    }
 
-    LaunchedEffect(lifecycle, showSettings, range, interval, refreshRequest, state.credentialsRevision) {
+    LaunchedEffect(manualRefresh) {
         if (!showSettings) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            model.refresh(range)
-            val seconds = interval.seconds ?: return@repeatOnLifecycle
-            while (true) {
-                delay(seconds * 1_000)
+            refreshDashboard(interval.seconds?.times(1_000), manualRefresh, SystemClock::elapsedRealtime) {
                 model.refresh(range)
             }
         }
@@ -124,7 +126,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
             if (showSettings) {
                 SettingsScreen(state, model, selectClientCertificate, modifier)
             } else {
-                Dashboard(state, model::selectRange, onRefresh = { refreshRequest++ }, modifier = modifier)
+                Dashboard(state, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) }, modifier = modifier)
             }
         }
     }

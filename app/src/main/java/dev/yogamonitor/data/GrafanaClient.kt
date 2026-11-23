@@ -87,7 +87,6 @@ internal class GrafanaClient(
         token: String,
         identity: ClientIdentity?,
         query: GrafanaDockerQuery,
-        previous: GrafanaDockerResult.Data? = null,
         canQueryResources: () -> Boolean = { true },
     ): GrafanaDockerResult {
         val inventory = queryDockerPhase(baseUrl, token, identity, query.inventoryBody()) { body ->
@@ -95,7 +94,7 @@ internal class GrafanaClient(
         }
         val snapshot = when (inventory) {
             is GrafanaDockerResult.Data -> inventory.snapshot
-            is GrafanaDockerResult.Failure -> return inventory.copy(previous = previous?.snapshot)
+            is GrafanaDockerResult.Failure -> return inventory
         }
         val ids = snapshot.runningIds
         currentCoroutineContext().ensureActive()

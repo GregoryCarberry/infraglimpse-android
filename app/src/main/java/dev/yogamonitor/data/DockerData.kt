@@ -148,17 +148,6 @@ private fun freshness(sampleAt: Instant?, now: Instant, maxAge: Duration): Docke
 }
 
 internal sealed interface GrafanaDockerResult {
-    fun view(now: Instant): DockerSnapshotView?
-
-    data class Data(val snapshot: DockerSnapshot) : GrafanaDockerResult {
-        override fun view(now: Instant) = snapshot.view(now, retained = false)
-    }
-
-    data class Failure(val reason: ConnectionResult, private val previous: DockerSnapshot? = null) : GrafanaDockerResult {
-        val inventoryStatus: DockerInventoryStatus
-            get() = if (reason == ConnectionResult.UNEXPECTED_RESPONSE) DockerInventoryStatus.INCOMPLETE
-            else DockerInventoryStatus.UNAVAILABLE
-
-        override fun view(now: Instant) = previous?.view(now, retained = true)?.copy(inventoryStatus = inventoryStatus)
-    }
+    data class Data(val snapshot: DockerSnapshot) : GrafanaDockerResult
+    data class Failure(val reason: ConnectionResult) : GrafanaDockerResult
 }

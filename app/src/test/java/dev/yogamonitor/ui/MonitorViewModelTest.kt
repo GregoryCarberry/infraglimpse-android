@@ -75,7 +75,7 @@ class MonitorViewModelTest {
     }
 
     @Test
-    fun dockerFailureRetainsPreviousObservationsWhileOtherPanelsUpdate() = withMonitor {
+    fun dockerFailureRetainsPreviousObservationsUntilSuccessfulReconnection() = withMonitor {
         enqueueRefresh()
         refresh()
         val success = now
@@ -91,12 +91,25 @@ class MonitorViewModelTest {
         val retained = dockerView()
         assertTrue(retained.isRetained)
         assertNull(retained.containers.last().currentState)
+        assertEquals(DockerContainerState.STOPPED, retained.containers.first().lastObservedState)
         assertEquals(140.0, retained.containers.last().cpuPercentOfCore.lastObservedValue)
         assertNull(retained.containers.last().cpuPercentOfCore.currentValue)
         assertDashboard(43.0)
 
         now = success.plusSeconds(90)
         assertEquals(DockerFreshness.STALE, dockerView().containers.last().cpuPercentOfCore.freshness)
+        assertNull(dockerView().containers.last().cpuPercentOfCore.currentValue)
+
+        enqueueRefresh(cpu = 25, memory = 42)
+        refresh()
+        val recovered = dockerView()
+        assertFalse(recovered.isRetained)
+        assertEquals(DockerInventoryStatus.FRESH, recovered.inventoryStatus)
+        assertEquals(DockerContainerState.RUNNING, recovered.containers.last().currentState)
+        assertEquals(25.0, recovered.containers.last().cpuPercentOfCore.currentValue)
+        assertEquals(42.0, recovered.containers.last().memoryWorkingSetMiB.currentValue)
+        assertNull(model.state.value.docker.error)
+        assertEquals(now, model.state.value.docker.lastSuccessfulInventoryAt)
     }
 
     @Test
@@ -146,6 +159,27 @@ class MonitorViewModelTest {
         assertEquals(DockerInventoryStatus.UNAVAILABLE, docker.inventoryStatus(now))
         assertNull(docker.view(now))
         assertEquals(2, server.requestCount)
+        assertDashboard(43.0)
+    }
+
+    @Test
+    fun malformedInventoryEnvelopeRetainsPreviousObservationsAsIncomplete() = withMonitor {
+        enqueueRefresh()
+        refresh()
+        val success = now
+
+        now = now.plusSeconds(15)
+        server.enqueue(dashboard(43))
+        server.enqueue(MockResponse().setBody("<html>Unexpected response</html>"))
+        refresh()
+
+        val view = dockerView()
+        assertTrue(view.isRetained)
+        assertEquals(DockerInventoryStatus.INCOMPLETE, view.inventoryStatus)
+        assertEquals(success, model.state.value.docker.lastSuccessfulInventoryAt)
+        assertTrue(view.containers.all { it.currentState == null })
+        assertNull(view.containers.last().memoryWorkingSetMiB.currentValue)
+        assertEquals(24.0, view.containers.last().memoryWorkingSetMiB.lastObservedValue)
         assertDashboard(43.0)
     }
 
@@ -202,6 +236,36 @@ class MonitorViewModelTest {
         refresh()
         assertEquals(DockerFreshness.UNAVAILABLE, dockerView().containers.last().cpuPercentOfCore.freshness)
         assertFalse(dockerView().containers.last().cpuPercentOfCore.isRetained)
+    }
+
+    @Test
+    fun memoryQueryFailureRetainsOnlyMemoryWhileCurrentCpuContinuesUpdating() = withMonitor {
+        enqueueRefresh()
+        refresh()
+        val firstSample = now
+
+        now = now.plusSeconds(15)
+        server.enqueue(dashboard(17))
+        server.enqueue(inventory())
+        server.enqueue(resources(cpu = 75, memoryQueryFailed = true))
+        refresh()
+
+        val view = dockerView()
+        assertFalse(view.isRetained)
+        assertEquals(setOf(DockerQueryIssue.QUERY_ERROR), view.issues[DockerQueryPart.MEMORY])
+        val running = view.containers.last()
+        assertEquals(75.0, running.cpuPercentOfCore.currentValue)
+        assertFalse(running.cpuPercentOfCore.isRetained)
+        assertTrue(running.memoryWorkingSetMiB.isRetained)
+        assertEquals(24.0, running.memoryWorkingSetMiB.lastObservedValue)
+        assertEquals(firstSample, running.memoryWorkingSetMiB.sampleAt)
+        assertNull(running.memoryWorkingSetMiB.currentValue)
+
+        now = now.plusSeconds(15)
+        enqueueRefresh(cpu = 70, memory = 45)
+        refresh()
+        assertEquals(45.0, dockerView().containers.last().memoryWorkingSetMiB.currentValue)
+        assertFalse(dockerView().containers.last().memoryWorkingSetMiB.isRetained)
     }
 
     @Test
@@ -331,6 +395,14 @@ class MonitorViewModelTest {
         assertEquals(DockerState(), model.state.value.docker)
         assertNull(model.state.value.cpu.latest)
 
+        server.enqueue(dashboard(17))
+        server.enqueue(MockResponse().setResponseCode(503))
+        refresh()
+        assertEquals(DockerInventoryStatus.UNAVAILABLE, model.state.value.docker.inventoryStatus(now))
+        assertNull(model.state.value.docker.view(now))
+        assertNull(model.state.value.docker.lastSuccessfulInventoryAt)
+        repeat(2) { assertEquals("Bearer replacement-token", awaitRequest().getHeader("Authorization")) }
+
         enqueueRefresh()
         refresh()
         repeat(3) { assertEquals("Bearer replacement-token", awaitRequest().getHeader("Authorization")) }
@@ -450,16 +522,21 @@ class MonitorViewModelTest {
             )
         }
 
-        fun resources(cpu: Int? = 140, memory: Int = 24, cpuQueryFailed: Boolean = false,
-            cpuTimeFailed: Boolean = false): MockResponse {
+        fun resources(
+            cpu: Int? = 140,
+            memory: Int = 24,
+            cpuQueryFailed: Boolean = false,
+            cpuTimeFailed: Boolean = false,
+            memoryQueryFailed: Boolean = false,
+        ): MockResponse {
             val cpuLabels = docker + ("cpu" to "total")
             val cpuValues = cpu?.let { result(frame(it, cpuLabels)) } ?: result()
             return response(
                 "CPU" to if (cpuQueryFailed) queryFailure() else cpuValues,
                 "CPU_SAMPLE_TIME" to if (cpuTimeFailed) queryFailure() else result(frame(now.epochSecond, cpuLabels)),
-                "MEMORY" to result(frame(memory, docker)),
+                "MEMORY" to if (memoryQueryFailed) queryFailure() else result(frame(memory, docker)),
                 "MEMORY_SAMPLE_TIME" to result(frame(now.epochSecond, docker)),
-            ).setResponseCode(if (cpuQueryFailed || cpuTimeFailed) 400 else 200)
+            ).setResponseCode(if (cpuQueryFailed || cpuTimeFailed || memoryQueryFailed) 400 else 200)
         }
 
         private fun inventoryRow(id: String, name: String, state: String = "running") =
