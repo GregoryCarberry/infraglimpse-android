@@ -94,8 +94,8 @@ class CpuSummaryTest {
         RefreshStatus.entries.forEach { status ->
             val idle = CpuSummary("24%", "19%", status, refreshing = false)
             val refreshing = idle.copy(refreshing = true)
-            assertEquals(labels.getValue(status), idle.statusLabel)
-            assertEquals(idle.statusLabel, refreshing.statusLabel)
+            assertEquals(labels.getValue(status), idle.status.compactLabel)
+            assertEquals(idle.status.compactLabel, refreshing.status.compactLabel)
             assertTrue(idle.contentDescription.endsWith(status.description("CPU", refreshing = false)))
             assertTrue(refreshing.contentDescription.endsWith(status.description("CPU", refreshing = true)))
         }

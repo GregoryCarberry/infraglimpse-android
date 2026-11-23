@@ -4,9 +4,11 @@ import dev.yogamonitor.data.GrafanaQueryPart
 import dev.yogamonitor.data.MetricReading
 import dev.yogamonitor.data.RamData
 import dev.yogamonitor.metrics.MetricPoint
+import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class RamStatusTest {
@@ -21,6 +23,57 @@ class RamStatusTest {
         now.minusSeconds(60), now, Duration.ofSeconds(15), null, listOf(MetricPoint(now, 50.0)),
     )
     private val complete = RamState(history = history, data = data, updatedAt = now)
+
+    @Test
+    fun summaryFormatsUtilisationAndAvailableGiBAndKeepsZero() {
+        val summary = ramSummary(complete, now)
+        val numberFormat = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }
+        assertEquals("50%", summary.utilisation)
+        assertEquals("${numberFormat.format(2_000_000_000.0 / 1_073_741_824.0)} GiB", summary.available)
+        assertEquals(
+            "RAM. Latest utilisation 50%. Available memory ${summary.available}. RAM · Current measurements",
+            summary.contentDescription,
+        )
+        val zero = ramSummary(complete.copy(data = data.copy(available = latest.copy(value = 0.0))), now)
+        assertEquals("0 GiB", zero.available)
+        assertEquals(RefreshStatus.CURRENT, zero.status)
+    }
+
+    @Test
+    fun summaryUsesExistingFreshnessAndAnnouncesDegradedDataDuringRefresh() {
+        val stale = complete.copy(data = data.copy(available = latest.copy(sampleAt = now.minusSeconds(45))))
+        val unverified = complete.copy(data = data.copy(utilisation = latest.copy(sampleAt = null)))
+        val retained = complete.copy(error = "Test refresh error")
+        for ((state, status) in listOf(
+            stale to RefreshStatus.STALE,
+            unverified to RefreshStatus.UNVERIFIED,
+            retained to RefreshStatus.PREVIOUS,
+        )) {
+            val summary = ramSummary(state.copy(loading = true), now)
+            assertEquals(status, summary.status)
+            assertEquals(
+                "RAM. Latest utilisation ${summary.utilisation}. Available memory ${summary.available}. " +
+                    "Refreshing RAM · ${status.label}",
+                summary.contentDescription,
+            )
+        }
+    }
+
+    @Test
+    fun summaryKeepsMissingMeasurementsDistinctFromZero() {
+        val initial = ramSummary(RamState(), now)
+        assertEquals(RefreshStatus.WAITING, initial.status)
+        assertEquals("Unavailable", initial.utilisation)
+        assertNull(initial.available)
+        assertEquals(RefreshStatus.UNAVAILABLE, ramSummary(RamState(updatedAt = now), now).status)
+        val partial = ramSummary(complete.copy(data = data.copy(available = null)), now)
+        assertEquals(RefreshStatus.PARTIAL, partial.status)
+        assertNull(partial.available)
+        assertEquals(
+            "RAM. Latest utilisation 50%. Available memory unavailable. RAM · Partial data",
+            partial.contentDescription,
+        )
+    }
 
     @Test
     fun completeFreshMeasurementsAreCurrentEvenWhenAnotherPanelFails() {

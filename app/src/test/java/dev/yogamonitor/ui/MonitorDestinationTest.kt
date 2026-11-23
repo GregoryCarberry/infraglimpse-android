@@ -55,4 +55,16 @@ class MonitorDestinationTest {
         assertEquals(MonitorDestination.CpuDetails, cpu)
         assertEquals(MonitorDestination.Dashboard, cpu?.backDestination())
     }
+
+    @Test
+    fun ramDetailsAndItsSettingsReturnTargetSurviveRouteRestoration() {
+        val ram = MonitorDestination.RamDetails
+        assertEquals("ram", ram.savedRoute())
+        assertEquals(ram, MonitorDestination.restore(ram.savedRoute()))
+        assertEquals(MonitorDestination.Dashboard, ram.backDestination())
+
+        val settings = MonitorDestination.Settings(ram)
+        assertEquals("settings/ram", settings.savedRoute())
+        assertEquals(ram, MonitorDestination.restore(settings.savedRoute()).backDestination())
+    }
 }

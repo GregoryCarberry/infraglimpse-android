@@ -97,6 +97,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
     }
     val dashboardListState = rememberLazyListState()
     val cpuDetailListState = rememberLazyListState()
+    val ramDetailListState = rememberLazyListState()
     val current = destination
     val monitoringVisible = current is MonitorDestination.Monitoring
 
@@ -135,6 +136,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                         Text(when (current) {
                             MonitorDestination.Dashboard -> "Yoga Monitor"
                             MonitorDestination.CpuDetails -> "CPU details"
+                            MonitorDestination.RamDetails -> "RAM details"
                             is MonitorDestination.Settings -> "Settings"
                         })
                     },
@@ -159,12 +161,17 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                 MonitorDestination.Dashboard -> Dashboard(
                     state, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) },
                     onOpenCpu = { navigate(MonitorDestination.CpuDetails) },
+                    onOpenRam = { navigate(MonitorDestination.RamDetails) },
                     listState = dashboardListState, modifier = modifier,
                 )
-                MonitorDestination.CpuDetails -> CpuDetailScreen(
-                    state.cpu, state.range, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) },
+                MonitorDestination.CpuDetails -> MetricDetailScreen(
+                    "CPU", state.range, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) },
                     listState = cpuDetailListState, modifier = modifier,
-                )
+                ) { CpuCard(state.cpu) }
+                MonitorDestination.RamDetails -> MetricDetailScreen(
+                    "RAM", state.range, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) },
+                    listState = ramDetailListState, modifier = modifier,
+                ) { RamCard(state.ram) }
             }
         }
     }
@@ -176,6 +183,7 @@ private fun Dashboard(
     onRangeSelected: (HistoryRange) -> Unit,
     onRefresh: () -> Unit,
     onOpenCpu: () -> Unit,
+    onOpenRam: () -> Unit,
     listState: LazyListState,
     modifier: Modifier,
 ) {
@@ -189,7 +197,7 @@ private fun Dashboard(
             MonitoringControls(state.range, onRangeSelected, onRefresh)
         }
         item(key = "CPU") { CpuSummaryCard(state.cpu, onOpenCpu) }
-        item(key = "RAM") { RamCard(state.ram) }
+        item(key = "RAM") { RamSummaryCard(state.ram, onOpenRam) }
         item(key = "Disk") { DiskCard(state.disk) }
         item(key = "Network") { NetworkCard(state.network) }
         item(key = "Docker") { DockerCard(state.docker) }
@@ -197,13 +205,14 @@ private fun Dashboard(
 }
 
 @Composable
-private fun CpuDetailScreen(
-    state: CpuState,
+private fun MetricDetailScreen(
+    metric: String,
     range: HistoryRange,
     onRangeSelected: (HistoryRange) -> Unit,
     onRefresh: () -> Unit,
     listState: LazyListState,
     modifier: Modifier,
+    content: @Composable () -> Unit,
 ) {
     LazyColumn(
         modifier = modifier,
@@ -211,10 +220,10 @@ private fun CpuDetailScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item(key = "CPU controls") {
+        item(key = "$metric controls") {
             MonitoringControls(range, onRangeSelected, onRefresh)
         }
-        item(key = "CPU details") { CpuCard(state) }
+        item(key = "$metric details") { content() }
     }
 }
 
@@ -593,7 +602,7 @@ private val diskCapacityQueries = setOf(
     GrafanaQueryPart.DISK_SIZE, GrafanaQueryPart.DISK_FREE, GrafanaQueryPart.DISK_AVAILABLE,
 )
 
-private fun formatCapacity(gib: Double?): String? =
+internal fun formatCapacity(gib: Double?): String? =
     gib?.let { "${NumberFormat.getNumberInstance().apply { maximumFractionDigits = 2 }.format(it)} GiB" }
 
 @Composable
