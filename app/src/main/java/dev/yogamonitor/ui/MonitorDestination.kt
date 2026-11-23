@@ -17,11 +17,15 @@ internal sealed interface MonitorDestination {
         override val routeKey = "ram"
     }
 
+    data object DiskDetails : Monitoring {
+        override val routeKey = "disk"
+    }
+
     data class Settings(val returnTo: Monitoring) : MonitorDestination
 
     fun backDestination(): Monitoring? = when (this) {
         Dashboard -> null
-        CpuDetails, RamDetails -> Dashboard
+        CpuDetails, RamDetails, DiskDetails -> Dashboard
         is Settings -> returnTo
     }
 
@@ -38,6 +42,7 @@ internal sealed interface MonitorDestination {
                 Dashboard.routeKey -> Dashboard
                 CpuDetails.routeKey -> CpuDetails
                 RamDetails.routeKey -> RamDetails
+                DiskDetails.routeKey -> DiskDetails
                 else -> return Dashboard
             }
             return if (route.startsWith(SETTINGS_PREFIX)) Settings(monitoring) else monitoring

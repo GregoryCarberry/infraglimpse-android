@@ -67,4 +67,18 @@ class MonitorDestinationTest {
         assertEquals("settings/ram", settings.savedRoute())
         assertEquals(ram, MonitorDestination.restore(settings.savedRoute()).backDestination())
     }
+
+    @Test
+    fun rootDiskDetailsAndItsSettingsReturnTargetSurviveRouteRestoration() {
+        val disk = MonitorDestination.DiskDetails
+        assertEquals("disk", disk.savedRoute())
+        assertEquals(disk, MonitorDestination.restore(disk.savedRoute()))
+        assertEquals(MonitorDestination.Dashboard, disk.backDestination())
+
+        val settings = MonitorDestination.Settings(disk)
+        assertEquals("settings/disk", settings.savedRoute())
+        val restored = MonitorDestination.restore(settings.savedRoute())
+        assertEquals(settings, restored)
+        assertEquals(disk, restored.backDestination())
+    }
 }
