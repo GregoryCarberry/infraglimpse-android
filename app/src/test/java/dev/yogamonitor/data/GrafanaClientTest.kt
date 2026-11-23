@@ -98,7 +98,7 @@ class GrafanaClientTest {
             ))
             val result = client.queryDocker(server.url("/grafana/"), "fixture-token", identity, query)
                 as GrafanaDockerResult.Data
-            val view = result.view(query.evaluatedAt)
+            val view = result.snapshot.view(query.evaluatedAt, retained = false)
             assertEquals(setOf(DockerQueryIssue.QUERY_ERROR), view.issues[DockerQueryPart.CPU])
             assertEquals(22.0, view.containers.single { it.id == running }.memoryWorkingSetMiB.currentValue)
             assertEquals(2, view.displayedContainers)
@@ -120,23 +120,21 @@ class GrafanaClientTest {
         }
 
     @Test
-    fun dockerPhaseFailuresRetainOnlyAppropriatelyQualifiedData() = withMutualTls { server, client, identity, _ ->
+    fun distinguishesOversizedInventoryAndResourceResponses() = withMutualTls { server, client, identity, _ ->
         val query = GrafanaDockerQuery(Instant.parse("2026-01-02T12:00:00Z"))
         val url = server.url("/")
         server.enqueue(MockResponse().setBody(dockerInventory(query, "a".repeat(64), "b".repeat(64))))
         server.enqueue(MockResponse().setBody("""{"results":{}}""" + " ".repeat(262_144)))
-        val previous = client.queryDocker(url, "fixture-token", identity, query) as GrafanaDockerResult.Data
-        assertEquals(ConnectionResult.UNEXPECTED_RESPONSE, previous.view(query.evaluatedAt).resourceFailure)
-        assertEquals(DockerInventoryStatus.FRESH, previous.view(query.evaluatedAt).inventoryStatus)
-        assertTrue(previous.view(query.evaluatedAt).containers.all { it.currentState != null })
+        val partial = client.queryDocker(url, "fixture-token", identity, query) as GrafanaDockerResult.Data
+        assertEquals(ConnectionResult.UNEXPECTED_RESPONSE, partial.snapshot.resourceFailure)
+        assertEquals(DockerInventoryStatus.FRESH, partial.snapshot.inventoryStatus(query.evaluatedAt))
+        assertEquals(2, partial.snapshot.view(query.evaluatedAt, retained = false).displayedContainers)
 
         server.enqueue(MockResponse().setBody("""{"results":{}}""" + " ".repeat(262_144)))
-        val failure = client.queryDocker(url, "fixture-token", identity, query, previous) as GrafanaDockerResult.Failure
-        assertEquals(ConnectionResult.UNEXPECTED_RESPONSE, failure.reason)
-        val retained = requireNotNull(failure.view(query.evaluatedAt))
-        assertEquals(DockerInventoryStatus.INCOMPLETE, retained.inventoryStatus)
-        assertTrue(retained.isRetained)
-        assertTrue(retained.containers.all { it.currentState == null })
+        assertEquals(
+            GrafanaDockerResult.Failure(ConnectionResult.UNEXPECTED_RESPONSE),
+            client.queryDocker(url, "fixture-token", identity, query),
+        )
         assertEquals(3, server.requestCount)
     }
 

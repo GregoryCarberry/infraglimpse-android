@@ -113,14 +113,18 @@ internal data class DockerState(
 ) {
     fun inventoryStatus(now: Instant): DockerInventoryStatus? = when (val attempt = result) {
         is GrafanaDockerResult.Data -> attempt.snapshot.inventoryStatus(now)
-        is GrafanaDockerResult.Failure -> attempt.inventoryStatus
+        is GrafanaDockerResult.Failure -> if (attempt.reason == ConnectionResult.UNEXPECTED_RESPONSE) {
+            DockerInventoryStatus.INCOMPLETE
+        } else {
+            DockerInventoryStatus.UNAVAILABLE
+        }
         null -> DockerInventoryStatus.UNAVAILABLE.takeIf { error != null }
     }
 
     // Project from source timestamps whenever consumed, including after a pause in refreshes.
     fun view(now: Instant): DockerSnapshotView? {
         val status = inventoryStatus(now) ?: return null
-        val latest = (result as? GrafanaDockerResult.Data)?.view(now)
+        val latest = (result as? GrafanaDockerResult.Data)?.snapshot?.view(now, retained = false)
         val inventoryUnavailable = status == DockerInventoryStatus.UNAVAILABLE ||
             status == DockerInventoryStatus.INCOMPLETE || status == DockerInventoryStatus.UNVERIFIED
         if (latest != null && (!inventoryUnavailable || latest.containers.isNotEmpty())) return latest

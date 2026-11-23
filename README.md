@@ -1,8 +1,8 @@
 # Yoga Monitor Android
 
-A native Android companion for a self-hosted Grafana OSS instance on Yoga. Version 0.5.0 shows live CPU, RAM, root filesystem, Ethernet traffic and Docker container metrics.
+A native Android companion for a self-hosted Grafana OSS instance on Yoga. Version 0.6.0 shows live CPU, RAM, root filesystem, Ethernet traffic and Docker container metrics. This release improves refresh scheduling, consolidates Docker snapshot retention and introduces Android CI.
 
-Choose a history range from 15 minutes to 24 hours. The default refresh interval is 15 seconds. Existing saved intervals are kept and can be changed in Settings. The dashboard loads on entry and when the range changes. Automatic refresh waits for the current request to finish before starting the interval and runs only while the dashboard is visible and the activity is resumed.
+Choose a history range from 15 minutes to 24 hours. The default automatic refresh interval is 15 seconds. Settings preserves the saved interval and offers a **Manual** option. The dashboard refreshes on entry, resume and range changes. While the dashboard is visible and the activity is resumed, a monotonic clock schedules automatic refreshes from the previous start time. Slow requests skip elapsed slots, so the interval is a target. Tapping **Refresh** while idle starts a refresh and resets the automatic schedule. Taps during an active refresh are absorbed by that refresh.
 
 ## Build and install
 
@@ -17,6 +17,12 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 The debug APK is signed automatically for local installation. A distributable release needs a separately managed signing key. Keep SDK paths, signing files and credentials outside version control.
+
+## Continuous integration
+
+[Android CI](.github/workflows/android-ci.yml) runs on pull requests targeting `main` and pushes to `main`. It uses Ubuntu 24.04, Temurin JDK 17, Android SDK Platform 36 and Build Tools 35.0.0. It validates the Gradle wrapper and runs `testDebugUnitTest lintDebug assembleDebug`. Pull requests can read the Gradle cache, and pushes to `main` can update it.
+
+Unit tests use local fixtures and require no Grafana connection or credentials. Emulator testing remains local, and CI does not publish the debug APK. The workflow syntax and SDK command have been validated locally. The first hosted GitHub Actions run is pending.
 
 ## Connect to Grafana
 
@@ -69,6 +75,6 @@ CPU shows the two-minute rate of cAdvisor's `cpu="total"` counter as a percentag
 
 The app requests inventory and exporter status first, then resources for selected running containers by full ID. The display is capped at 32 containers and identifies truncated lists. Each response is capped at 256 KiB and each query part at 128 frames.
 
-Inventory is stale at 180 seconds after the source's last successful inventory update. Resource readings are stale at 90 seconds after their source samples, and cAdvisor availability is unverified once its source sample reaches 90 seconds. The card updates these labels while the dashboard is resumed and identifies unverified source timestamps. Missing readings use an em dash. Empty, unavailable and incomplete inventories have distinct labels, and an individual resource-query failure preserves valid readings from the other query.
+Inventory is stale at 180 seconds after the source's last successful inventory update. Resource readings are stale at 90 seconds after their source samples, and cAdvisor availability is unverified once its source sample reaches 90 seconds. The card updates these labels while the dashboard is resumed and identifies unverified source timestamps. Missing readings use an em dash. Empty, unavailable and incomplete inventories have distinct labels.
 
-The two Docker requests share an 11-second budget. On timeout, the card labels retained observations as previous data when available. The other panels can update independently of Docker errors. The automatic refresh delay begins after the serialized requests finish, so slow requests can extend the time between updates.
+The dashboard keeps the last successful Docker snapshot in one place. On failure or timeout, it labels retained observations as previous data when available. If only one resource query fails, the other can still show current readings. The two Docker requests share an 11-second budget, and the other panels update independently of Docker errors. The shared refresh sequence stays serialized.
