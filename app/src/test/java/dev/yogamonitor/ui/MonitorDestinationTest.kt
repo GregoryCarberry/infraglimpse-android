@@ -81,4 +81,17 @@ class MonitorDestinationTest {
         assertEquals(settings, restored)
         assertEquals(disk, restored.backDestination())
     }
+
+    @Test
+    fun networkDetailsAndItsSettingsReturnTargetSurviveRouteRestoration() {
+        val network = MonitorDestination.NetworkDetails
+        assertEquals("network", network.savedRoute())
+        assertEquals(network, MonitorDestination.restore(network.savedRoute()))
+        assertEquals(MonitorDestination.Dashboard, network.backDestination())
+        val settings = MonitorDestination.Settings(network)
+        assertEquals("settings/network", settings.savedRoute())
+        val restored = MonitorDestination.restore(settings.savedRoute())
+        assertEquals(settings, restored)
+        assertEquals(network, restored.backDestination())
+    }
 }

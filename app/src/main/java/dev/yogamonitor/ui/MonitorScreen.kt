@@ -99,6 +99,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
     val cpuDetailListState = rememberLazyListState()
     val ramDetailListState = rememberLazyListState()
     val diskDetailListState = rememberLazyListState()
+    val networkDetailListState = rememberLazyListState()
     val current = destination
     val monitoringVisible = current is MonitorDestination.Monitoring
 
@@ -139,6 +140,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                             MonitorDestination.CpuDetails -> "CPU details"
                             MonitorDestination.RamDetails -> "RAM details"
                             MonitorDestination.DiskDetails -> "Root disk details"
+                            MonitorDestination.NetworkDetails -> "Network details"
                             is MonitorDestination.Settings -> "Settings"
                         })
                     },
@@ -165,6 +167,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                     onOpenCpu = { navigate(MonitorDestination.CpuDetails) },
                     onOpenRam = { navigate(MonitorDestination.RamDetails) },
                     onOpenDisk = { navigate(MonitorDestination.DiskDetails) },
+                    onOpenNetwork = { navigate(MonitorDestination.NetworkDetails) },
                     listState = dashboardListState, modifier = modifier,
                 )
                 MonitorDestination.CpuDetails -> MetricDetailScreen(
@@ -179,6 +182,10 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                     "Disk", state.range, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) },
                     listState = diskDetailListState, modifier = modifier,
                 ) { DiskCard(state.disk) }
+                MonitorDestination.NetworkDetails -> MetricDetailScreen(
+                    "Network", state.range, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) },
+                    listState = networkDetailListState, modifier = modifier,
+                ) { NetworkCard(state.network) }
             }
         }
     }
@@ -192,6 +199,7 @@ private fun Dashboard(
     onOpenCpu: () -> Unit,
     onOpenRam: () -> Unit,
     onOpenDisk: () -> Unit,
+    onOpenNetwork: () -> Unit,
     listState: LazyListState,
     modifier: Modifier,
 ) {
@@ -207,7 +215,7 @@ private fun Dashboard(
         item(key = "CPU") { CpuSummaryCard(state.cpu, onOpenCpu) }
         item(key = "RAM") { RamSummaryCard(state.ram, onOpenRam) }
         item(key = "Disk") { DiskSummaryCard(state.disk, onOpenDisk) }
-        item(key = "Network") { NetworkCard(state.network) }
+        item(key = "Network") { NetworkSummaryCard(state.network, onOpenNetwork) }
         item(key = "Docker") { DockerCard(state.docker) }
     }
 }

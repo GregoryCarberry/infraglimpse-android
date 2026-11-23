@@ -47,6 +47,25 @@ internal fun MetricSummaryCard(
     description: String,
     onOpen: () -> Unit,
 ) {
+    MetricSummaryCard(metric, status, refreshing, description, onOpen) {
+        Text(
+            value,
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(secondary, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+internal fun MetricSummaryCard(
+    metric: String,
+    status: RefreshStatus,
+    refreshing: Boolean,
+    description: String,
+    onOpen: () -> Unit,
+    readings: @Composable () -> Unit,
+) {
     Card(
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .clickable(onClickLabel = "View $metric details", role = Role.Button, onClick = onOpen)
@@ -69,12 +88,7 @@ internal fun MetricSummaryCard(
                 RefreshStatusIndicator(metric, status, refreshing)
                 DetailChevron()
             }
-            Text(
-                value,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(secondary, style = MaterialTheme.typography.bodyMedium)
+            readings()
         }
     }
 }

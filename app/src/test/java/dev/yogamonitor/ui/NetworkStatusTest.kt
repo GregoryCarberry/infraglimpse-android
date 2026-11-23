@@ -4,9 +4,12 @@ import dev.yogamonitor.data.GrafanaQueryPart
 import dev.yogamonitor.data.MetricReading
 import dev.yogamonitor.metrics.MetricPoint
 import dev.yogamonitor.metrics.MetricSeries
+import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NetworkStatusTest {
@@ -22,6 +25,73 @@ class NetworkStatusTest {
         ),
     )
     private val complete = NetworkState(history = history, rx = rx, tx = tx, updatedAt = now)
+
+    @Test
+    fun summaryAnnouncesBothRoundedMegabitRatesAndTheAveragingWindow() {
+        val summary = networkSummary(complete.copy(rx = rx.copy(value = 0.1234567)), now)
+        val format = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 6 }
+        assertEquals("${format.format(0.123457)} Mb/s", summary.rx)
+        assertEquals("${format.format(0.075)} Mb/s", summary.tx)
+        assertEquals(RefreshStatus.CURRENT, summary.status)
+        assertEquals(
+            "Network. 2-minute average. Incoming (RX) ${summary.rx}. Outgoing (TX) ${summary.tx}. " +
+                "Network · Current measurements",
+            summary.contentDescription,
+        )
+    }
+
+    @Test
+    fun summaryIdentifiesEitherOrBothStaleDirectionsEvenDuringRefresh() {
+        val staleRx = rx.copy(sampleAt = staleAt)
+        val staleTx = tx.copy(sampleAt = staleAt)
+        for ((state, warnings) in listOf(
+            complete.copy(rx = staleRx) to setOf("RX"),
+            complete.copy(tx = staleTx) to setOf("TX"),
+            complete.copy(rx = staleRx, tx = staleTx) to setOf("RX", "TX"),
+        )) {
+            val summary = networkSummary(state.copy(loading = true), now)
+            val description = summary.contentDescription
+            assertEquals(RefreshStatus.STALE, summary.status)
+            assertEquals(warnings, setOf("RX", "TX").filter { "$it reading is stale" in description }.toSet())
+            assertTrue(description.endsWith("Refreshing Network · Stale measurements"))
+        }
+    }
+
+    @Test
+    fun summaryKeepsZeroAndUnavailableDirectionsDistinct() {
+        val zero = complete.copy(rx = rx.copy(value = 0.0), tx = tx.copy(value = 0.0))
+        val formattedZero = networkSummary(zero, now)
+        assertEquals("0 Mb/s", formattedZero.rx)
+        assertEquals("0 Mb/s", formattedZero.tx)
+        assertEquals(RefreshStatus.CURRENT, formattedZero.status)
+
+        val missingRx = networkSummary(zero.copy(rx = null), now)
+        assertEquals("Unavailable", missingRx.rx)
+        assertEquals("0 Mb/s", missingRx.tx)
+        assertEquals(RefreshStatus.PARTIAL, missingRx.status)
+
+        val missingTx = networkSummary(zero.copy(tx = null), now)
+        assertEquals("0 Mb/s", missingTx.rx)
+        assertEquals("Unavailable", missingTx.tx)
+        assertEquals(RefreshStatus.PARTIAL, missingTx.status)
+        assertEquals(RefreshStatus.UNAVAILABLE, networkSummary(NetworkState(updatedAt = now), now).status)
+    }
+
+    @Test
+    fun summaryAnnouncesUnverifiedSourcesAndRetainsReadingsOnFailedRefresh() {
+        val unverified = networkSummary(complete.copy(tx = tx.copy(sampleAt = null)), now)
+        assertEquals(RefreshStatus.UNVERIFIED, unverified.status)
+        assertNull(unverified.rxWarning)
+        assertTrue("TX source freshness unverified" in unverified.contentDescription)
+
+        val retained = networkSummary(complete.copy(error = "Temporary failure", loading = true), now.plusSeconds(90))
+        assertEquals(RefreshStatus.PREVIOUS, retained.status)
+        assertEquals(unverified.rx, retained.rx)
+        assertEquals(unverified.tx, retained.tx)
+        assertTrue("RX reading is stale" in retained.contentDescription)
+        assertTrue("TX reading is stale" in retained.contentDescription)
+        assertTrue(retained.contentDescription.endsWith("Refreshing Network · Previous data"))
+    }
 
     @Test
     fun bothDirectionsAreCurrentWithIndependentFreshSourceTimestamps() {
