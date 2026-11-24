@@ -39,7 +39,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
@@ -101,7 +103,11 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
     val diskDetailListState = rememberLazyListState()
     val networkDetailListState = rememberLazyListState()
     val dockerInventoryListState = rememberLazyListState()
-    val current = destination
+    val current = destination.forCredentialScope(state.containerNavigationScope)
+    if (current != destination) SideEffect { destination = current }
+    val containerSelection = (if (current is MonitorDestination.Settings) current.returnTo else current)
+        as? MonitorDestination.DockerContainerDetails
+    val containerDetailScroll = key(containerSelection) { rememberScrollState() }
     val monitoringVisible = current is MonitorDestination.Monitoring
 
     val range = state.range
@@ -143,6 +149,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                             MonitorDestination.DiskDetails -> "Root disk details"
                             MonitorDestination.NetworkDetails -> "Network details"
                             MonitorDestination.DockerInventory -> "Docker inventory"
+                            is MonitorDestination.DockerContainerDetails -> "Container details"
                             is MonitorDestination.Settings -> "Settings"
                         })
                     },
@@ -191,7 +198,14 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                 ) { NetworkCard(state.network) }
                 MonitorDestination.DockerInventory -> DockerInventoryScreen(
                     state.docker, onRefresh = { manualRefresh.trySend(Unit) },
+                    onOpenContainer = { id ->
+                        navigate(MonitorDestination.DockerContainerDetails(id, state.containerNavigationScope))
+                    },
                     listState = dockerInventoryListState, modifier = modifier,
+                )
+                is MonitorDestination.DockerContainerDetails -> DockerContainerDetailScreen(
+                    current.id, state.docker, onRefresh = { manualRefresh.trySend(Unit) },
+                    scrollState = containerDetailScroll, modifier = modifier,
                 )
             }
         }

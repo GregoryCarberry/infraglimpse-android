@@ -402,6 +402,9 @@ class MonitorViewModelTest {
     fun credentialChangesClearDockerAndSkipObsoleteResourceRequest() = withMonitor {
         enqueueRefresh()
         refresh()
+        val savedSelection = MonitorDestination.DockerContainerDetails(
+            dockerView().containers.first().id, model.state.value.containerNavigationScope,
+        )
         repeat(3) { awaitRequest() }
         server.enqueue(dashboard(17))
         server.enqueue(inventory().setHeadersDelay(1, TimeUnit.SECONDS))
@@ -413,6 +416,7 @@ class MonitorViewModelTest {
         model.saveSettings(store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "replacement-token", false)
         awaitSettings()
         assertEquals(1, model.state.value.credentialsRevision)
+        assertEquals(MonitorDestination.DockerInventory, savedSelection.forCredentialScope(model.state.value.containerNavigationScope))
         assertNull(model.state.value.docker.view(now))
         withTimeout(4_000) { obsolete.join() }
         assertEquals(5, server.requestCount)

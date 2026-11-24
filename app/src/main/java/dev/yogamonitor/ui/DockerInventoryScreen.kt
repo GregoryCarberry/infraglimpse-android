@@ -1,11 +1,13 @@
 package dev.yogamonitor.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -21,6 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -30,6 +35,7 @@ import androidx.compose.ui.unit.dp
 internal fun DockerInventoryScreen(
     state: DockerState,
     onRefresh: () -> Unit,
+    onOpenContainer: (String) -> Unit,
     listState: LazyListState,
     modifier: Modifier,
 ) {
@@ -45,7 +51,12 @@ internal fun DockerInventoryScreen(
             DockerInventoryHeader(panel, state.loading, onRefresh)
         }
         items(panel.rows, key = { it.id }) { row ->
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(onClickLabel = "View container details", role = Role.Button) { onOpenContainer(row.id) }
+                    .clearAndSetSemantics { contentDescription = row.contentDescription }
+                    .padding(horizontal = 16.dp),
+            ) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 DockerContainerRow(row, Modifier.padding(vertical = 8.dp))
             }

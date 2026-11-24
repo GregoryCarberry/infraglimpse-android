@@ -1,10 +1,40 @@
 package dev.yogamonitor.ui
 
+import java.util.UUID
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class MonitorDestinationTest {
+    private val scope = UUID(0, 1)
+    private val container = MonitorDestination.DockerContainerDetails("a".repeat(64), scope)
+
+    @Test
+    fun fullContainerIdAndSettingsReturnSurviveSaveAndRestore() {
+        assertEquals("docker/container/$scope/${container.id}", container.savedRoute())
+        assertEquals(container, MonitorDestination.restore(container.savedRoute()).forCredentialScope(scope))
+        assertEquals(MonitorDestination.DockerInventory, container.backDestination())
+        val settings = MonitorDestination.Settings(container)
+        assertEquals(container, MonitorDestination.restore(settings.savedRoute()).forCredentialScope(scope).backDestination())
+    }
+
+    @Test
+    fun invalidContainerRoutesFallBackToInventory() {
+        for (key in listOf("$scope/abc123", "$scope/${"z".repeat(64)}", "invalid/${container.id}", "$scope/${container.id}/extra")) {
+            assertEquals(MonitorDestination.DockerInventory, MonitorDestination.restore("docker/container/$key"))
+        }
+    }
+
+    @Test
+    fun restoredContainerCannotCarryOverToAnotherCredentialScope() {
+        val newScope = UUID(0, 2)
+        assertEquals(MonitorDestination.DockerInventory, MonitorDestination.restore(container.savedRoute()).forCredentialScope(newScope))
+        val settings = MonitorDestination.Settings(container)
+        assertEquals(
+            MonitorDestination.Settings(MonitorDestination.DockerInventory),
+            MonitorDestination.restore(settings.savedRoute()).forCredentialScope(newScope),
+        )
+    }
     @Test
     fun rootDashboardLeavesSystemBackToAndroid() {
         assertNull(MonitorDestination.Dashboard.backDestination())

@@ -35,6 +35,7 @@ import java.security.cert.CertificateExpiredException
 import java.security.cert.CertificateNotYetValidException
 import java.time.Duration
 import java.time.Instant
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -157,6 +158,8 @@ internal data class MonitorState(
     val network: NetworkState = NetworkState(),
     val docker: DockerState = DockerState(),
     val credentialsRevision: Int = 0,
+    // Save routes across rotation without reusing selections in a new ViewModel or credential context.
+    val containerNavigationScope: UUID = UUID.randomUUID(),
     val busy: Boolean = false,
     val message: String? = null,
 )
@@ -452,6 +455,7 @@ internal class MonitorViewModel(
             it.copy(
                 cpu = CpuState(), ram = RamState(), disk = DiskState(), network = NetworkState(), docker = DockerState(),
                 credentialsRevision = it.credentialsRevision + 1,
+                containerNavigationScope = UUID.randomUUID(),
             )
         }
     }
