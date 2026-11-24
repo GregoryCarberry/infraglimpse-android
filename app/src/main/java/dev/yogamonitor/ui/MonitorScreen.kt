@@ -3,6 +3,8 @@ package dev.yogamonitor.ui
 import android.os.SystemClock
 
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +58,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -63,10 +66,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -84,6 +88,7 @@ import dev.yogamonitor.metrics.MetricUnit
 import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDateTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -156,7 +161,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                             MonitorDestination.NetworkDetails -> "Network details"
                             MonitorDestination.DockerInventory -> "Docker inventory"
                             is MonitorDestination.DockerContainerDetails -> "Container details"
-                            is MonitorDestination.Settings -> "Settings"
+                            is MonitorDestination.Settings -> stringResource(R.string.settings)
                         }
                         Text(
                             title,
@@ -169,25 +174,16 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                     },
                     navigationIcon = {
                         backDestination?.let { target ->
-                            TextButton(onClick = { navigate(target) }) { Text("Back") }
+                            MonitorToolbarAction(R.drawable.ic_back, R.string.back) { navigate(target) }
                         }
                     },
                     actions = {
                         if (current == MonitorDestination.Dashboard) {
                             MonitoringRefreshButton { manualRefresh.trySend(Unit) }
-                            IconButton(
-                                onClick = { navigate(MonitorDestination.Settings(MonitorDestination.Dashboard)) },
-                                modifier = Modifier.size(48.dp),
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_settings),
-                                    contentDescription = stringResource(R.string.settings),
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
-                        } else if (current is MonitorDestination.Monitoring) {
-                            TextButton(onClick = { navigate(MonitorDestination.Settings(current)) }) {
-                                Text("Settings")
+                        }
+                        if (current is MonitorDestination.Monitoring) {
+                            MonitorToolbarAction(R.drawable.ic_settings, R.string.settings) {
+                                navigate(MonitorDestination.Settings(current))
                             }
                         }
                     },
@@ -235,6 +231,21 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun MonitorToolbarAction(
+    @DrawableRes icon: Int,
+    @StringRes description: Int,
+    onClick: () -> Unit,
+) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) {
+        Icon(
+            painter = painterResource(icon),
+            contentDescription = stringResource(description),
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 
@@ -410,17 +421,13 @@ private fun CpuCard(state: CpuState) {
                 Modifier.fillMaxWidth(),
                 style = MaterialTheme.typography.bodySmall, minLines = 2,
             )
-            val updatedAt = state.updatedAt?.let(preciseTimeLabel::format) ?: "—"
-            Text(
-                "Last successful update $updatedAt",
-                style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2,
+            CpuDiagnosticText(
+                cpuLastUpdateLabel(state.updatedAt),
+                reserveFor = cpuLastUpdateLabel(cpuUpdateLayoutExample),
             )
             MetricErrorSlot(state.error)
             Text("CPU history", style = MaterialTheme.typography.titleMedium)
-            val detail = history?.peakBucket?.let {
-                "Highest 15-second evaluation per ${it.toMinutes()}-minute bucket"
-            } ?: if (history != null) "Requested step · 15 s" else ""
-            Text(detail, style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2)
+            CpuDiagnosticText(cpuHistoryExplanation(history), reserveFor = cpuPeakBucketLabel(5))
             val historyMessage = when {
                 history == null -> "No CPU history loaded for this range."
                 GrafanaQueryPart.CPU_HISTORY in state.failed -> "History query failed"
@@ -437,6 +444,32 @@ private fun CpuCard(state: CpuState) {
                 fixedAxisLines = 2,
             )
         }
+    }
+}
+
+internal fun cpuLastUpdateLabel(updatedAt: Instant?): String =
+    "Last successful update ${updatedAt?.let(preciseTimeLabel::format) ?: "—"}"
+
+// Reserve room for a full date and clock time, including a two-digit hour and a meridiem if used.
+private val cpuUpdateLayoutExample = LocalDateTime.of(2088, 12, 28, 23, 58, 58)
+    .atZone(ZoneId.systemDefault()).toInstant()
+
+private fun cpuPeakBucketLabel(minutes: Long): String =
+    "Highest 15-second evaluation per ${minutes}-minute bucket"
+
+internal fun cpuHistoryExplanation(history: MetricHistory?): String =
+    history?.peakBucket?.let { cpuPeakBucketLabel(it.toMinutes()) }
+        ?: if (history != null) "Requested step · 15 s" else ""
+
+@Composable
+private fun CpuDiagnosticText(text: String, reserveFor: String) {
+    val style = MaterialTheme.typography.bodySmall
+    val measurer = rememberTextMeasurer()
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val reservedLines = measurer.measure(
+            reserveFor, style = style, constraints = Constraints(maxWidth = constraints.maxWidth),
+        ).lineCount
+        Text(text, style = style, minLines = maxOf(2, reservedLines))
     }
 }
 
@@ -459,21 +492,55 @@ private fun MetricErrorSlot(error: String?) {
 
 @Composable
 private fun CpuReadings(state: CpuState, now: Instant) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    val latestLabel = "Latest CPU utilisation"
+    val averageLabel = "5-minute average"
+    val labelStyle = MaterialTheme.typography.titleMedium
+    val latestStyle = MaterialTheme.typography.headlineLarge
+    val averageStyle = MaterialTheme.typography.headlineSmall
+    val measurer = rememberTextMeasurer(cacheSize = 12)
+    val horizontalGap = 16.dp
+    val gapPx = with(LocalDensity.current) { horizontalGap.roundToPx() }
+    val readings: @Composable (Modifier) -> Unit = { modifier ->
         CpuReading(
-            "Latest CPU utilisation", state.latest, now, "Latest query failed".takeIf {
+            latestLabel, state.latest, now, "Latest query failed".takeIf {
                 GrafanaQueryPart.CPU_LATEST in state.failed
             },
-            Modifier.weight(1f), primary = true,
+            modifier, primary = true,
         )
         CpuReading(
-            "5-minute average", state.average, now, "Average query failed".takeIf {
+            averageLabel, state.average, now, "Average query failed".takeIf {
                 GrafanaQueryPart.CPU_AVERAGE in state.failed
             },
-            Modifier.weight(1f), primary = false,
+            modifier, primary = false,
         )
     }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columnWidth = ((constraints.maxWidth - gapPx) / 2).coerceAtLeast(0)
+        val longestWord = (latestLabel.split(' ') + averageLabel.split(' ')).maxOf {
+            measurer.measure(it, labelStyle, softWrap = false).size.width
+        }
+        // Reserve space for the full percentage range so a new reading cannot switch the layout.
+        val longestValue = listOf(99.9, 100.0).maxOf {
+            val value = formatValue(it, MetricUnit.PERCENT)
+            maxOf(
+                measurer.measure(value, latestStyle, softWrap = false).size.width,
+                measurer.measure(value, averageStyle, softWrap = false).size.width,
+            )
+        }
+        if (columnWidth >= maxOf(longestWord, longestValue)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(horizontalGap)) {
+                readings(Modifier.weight(1f))
+            }
+        } else {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                readings(Modifier.fillMaxWidth())
+            }
+        }
+    }
 }
+
+internal fun cpuReadingValue(reading: MetricReading?): String =
+    reading?.let { formatValue(it.value, MetricUnit.PERCENT) } ?: "—"
 
 @Composable
 private fun CpuReading(
@@ -489,10 +556,9 @@ private fun CpuReading(
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.titleMedium)
         Text(
-            reading?.let { formatValue(it.value, MetricUnit.PERCENT) } ?: "—",
+            cpuReadingValue(reading),
             color = if (primary) MaterialTheme.colorScheme.primary else Color.Unspecified,
             style = if (primary) MaterialTheme.typography.headlineLarge else MaterialTheme.typography.headlineSmall,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
         Text(
             quality, style = MaterialTheme.typography.bodySmall, minLines = 2,

@@ -5,6 +5,9 @@ import dev.yogamonitor.metrics.MetricPoint
 import java.text.NumberFormat
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -99,5 +102,29 @@ class CpuSummaryTest {
             assertTrue(idle.contentDescription.endsWith(status.description("CPU", refreshing = false)))
             assertTrue(refreshing.contentDescription.endsWith(status.description("CPU", refreshing = true)))
         }
+    }
+
+    @Test
+    fun detailDiagnosticsKeepFullTimestampsAndHistoryExplanations() {
+        val formatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT, FormatStyle.MEDIUM)
+            .withZone(ZoneId.systemDefault())
+        for (update in listOf(now, now.plusSeconds(61))) {
+            assertEquals("Last successful update ${formatter.format(update)}", cpuLastUpdateLabel(update))
+        }
+        assertEquals("Last successful update —", cpuLastUpdateLabel(null))
+        assertEquals("", cpuHistoryExplanation(null))
+        assertEquals("Requested step · 15 s", cpuHistoryExplanation(live.history))
+        val bucketed = requireNotNull(live.history).copy(peakBucket = Duration.ofMinutes(5))
+        assertEquals("Highest 15-second evaluation per 5-minute bucket", cpuHistoryExplanation(bucketed))
+    }
+
+    @Test
+    fun detailValuesKeepTheLongestPercentagesAndDistinguishMissingFromZero() {
+        val format = NumberFormat.getNumberInstance().apply { maximumFractionDigits = 1 }
+        for (value in listOf(0.0, 99.9, 100.0)) {
+            val retained = latest.copy(value = value, sampleAt = now.minusSeconds(60))
+            assertEquals("${format.format(value)}%", cpuReadingValue(retained))
+        }
+        assertEquals("—", cpuReadingValue(null))
     }
 }

@@ -3,6 +3,7 @@ package dev.yogamonitor.ui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,9 +19,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -74,22 +77,49 @@ internal fun MetricSummaryCard(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            MetricSummaryHeader(metric, status, refreshing)
+            readings()
+        }
+    }
+}
+
+@Composable
+private fun MetricSummaryHeader(metric: String, status: RefreshStatus, refreshing: Boolean) {
+    val titleStyle = MaterialTheme.typography.titleLarge
+    val statusStyle = MaterialTheme.typography.labelMedium
+    val measurer = rememberTextMeasurer(cacheSize = 16)
+    val gap = 8.dp
+    val adornmentsWidth = with(LocalDensity.current) { (24.dp + 16.dp + gap * 3).roundToPx() }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val titleWidth = measurer.measure(metric, titleStyle, softWrap = false).size.width
+        // Use every status label so that refresh results cannot switch the header arrangement.
+        val statusWidth = RefreshStatus.entries.maxOf {
+            measurer.measure(it.compactLabel, statusStyle, softWrap = false).size.width
+        }
+        val inline = titleWidth + statusWidth + adornmentsWidth <= constraints.maxWidth
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(gap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(metric, style = MaterialTheme.typography.titleLarge)
-                Text(
-                    status.compactLabel,
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelMedium,
-                    textAlign = TextAlign.End,
-                )
+                if (inline) {
+                    Text(metric, style = titleStyle)
+                    Text(
+                        status.compactLabel,
+                        Modifier.weight(1f),
+                        style = statusStyle,
+                        textAlign = TextAlign.End,
+                    )
+                } else {
+                    Text(metric, Modifier.weight(1f), style = titleStyle)
+                }
                 RefreshStatusIndicator(metric, status, refreshing)
                 DetailChevron()
             }
-            readings()
+            if (!inline) {
+                Text(status.compactLabel, Modifier.fillMaxWidth(), style = statusStyle)
+            }
         }
     }
 }
