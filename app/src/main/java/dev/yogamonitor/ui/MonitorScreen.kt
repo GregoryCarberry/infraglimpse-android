@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,6 +29,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -53,6 +56,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +72,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import dev.yogamonitor.R
 import dev.yogamonitor.data.GrafanaQueryPart
 import dev.yogamonitor.data.MetricReading
 import dev.yogamonitor.data.NETWORK_DEVICE
@@ -142,7 +148,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
             topBar = {
                 TopAppBar(
                     title = {
-                        Text(when (current) {
+                        val title = when (current) {
                             MonitorDestination.Dashboard -> "Yoga Monitor"
                             MonitorDestination.CpuDetails -> "CPU details"
                             MonitorDestination.RamDetails -> "RAM details"
@@ -151,7 +157,15 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                             MonitorDestination.DockerInventory -> "Docker inventory"
                             is MonitorDestination.DockerContainerDetails -> "Container details"
                             is MonitorDestination.Settings -> "Settings"
-                        })
+                        }
+                        Text(
+                            title,
+                            modifier = if (current == MonitorDestination.Dashboard) {
+                                Modifier.padding(end = 8.dp)
+                            } else {
+                                Modifier
+                            },
+                        )
                     },
                     navigationIcon = {
                         backDestination?.let { target ->
@@ -159,7 +173,19 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                         }
                     },
                     actions = {
-                        if (current is MonitorDestination.Monitoring) {
+                        if (current == MonitorDestination.Dashboard) {
+                            MonitoringRefreshButton { manualRefresh.trySend(Unit) }
+                            IconButton(
+                                onClick = { navigate(MonitorDestination.Settings(MonitorDestination.Dashboard)) },
+                                modifier = Modifier.size(48.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_settings),
+                                    contentDescription = stringResource(R.string.settings),
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        } else if (current is MonitorDestination.Monitoring) {
                             TextButton(onClick = { navigate(MonitorDestination.Settings(current)) }) {
                                 Text("Settings")
                             }
@@ -172,7 +198,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
             when (current) {
                 is MonitorDestination.Settings -> SettingsScreen(state, model, selectClientCertificate, modifier)
                 MonitorDestination.Dashboard -> Dashboard(
-                    state, model::selectRange, onRefresh = { manualRefresh.trySend(Unit) },
+                    state,
                     onOpenCpu = { navigate(MonitorDestination.CpuDetails) },
                     onOpenRam = { navigate(MonitorDestination.RamDetails) },
                     onOpenDisk = { navigate(MonitorDestination.DiskDetails) },
@@ -215,8 +241,6 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
 @Composable
 private fun Dashboard(
     state: MonitorState,
-    onRangeSelected: (HistoryRange) -> Unit,
-    onRefresh: () -> Unit,
     onOpenCpu: () -> Unit,
     onOpenRam: () -> Unit,
     onOpenDisk: () -> Unit,
@@ -231,9 +255,6 @@ private fun Dashboard(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        item(key = "Dashboard controls") {
-            MonitoringControls(state.range, onRangeSelected, onRefresh)
-        }
         item(key = "CPU") { CpuSummaryCard(state.cpu, onOpenCpu) }
         item(key = "RAM") { RamSummaryCard(state.ram, onOpenRam) }
         item(key = "Disk") { DiskSummaryCard(state.disk, onOpenDisk) }
