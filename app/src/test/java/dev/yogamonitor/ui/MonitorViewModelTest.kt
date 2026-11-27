@@ -351,18 +351,25 @@ class MonitorViewModelTest {
     fun rangeChangesClearOnlyHistoryAndDockerRemainsInstantOnly() = withMonitor {
         enqueueRefresh()
         refresh()
-        val docker = model.state.value.docker
-        assertNotNull(model.state.value.cpu.history)
+        val before = model.state.value
+        assertNotNull(before.cpu.history)
         model.selectRange(HistoryRange.ONE_DAY)
+        assertEquals(HistoryRange.ONE_DAY, model.state.value.range)
+        assertEquals(before.cpu.latest, model.state.value.cpu.latest)
+        assertEquals(before.cpu.average, model.state.value.cpu.average)
         assertNull(model.state.value.cpu.history)
         assertNull(model.state.value.ram.history)
         assertNull(model.state.value.disk.history)
         assertNull(model.state.value.network.history)
-        assertEquals(docker, model.state.value.docker)
+        assertEquals(before.docker, model.state.value.docker)
         enqueueRefresh()
         refresh()
         val history = requireNotNull(model.state.value.cpu.history)
         assertEquals(HistoryRange.ONE_DAY.duration, java.time.Duration.between(history.from, history.to))
+        val state = model.state.value
+        assertEquals(history.from, state.ram.history?.from)
+        assertEquals(history.from, state.disk.history?.from)
+        assertEquals(history.from, state.network.history?.from)
         repeat(6) { index ->
             val request = JSONObject(requireNotNull(server.takeRequest(2, TimeUnit.SECONDS)).body.readUtf8())
             if (index % 3 != 0) {
@@ -375,9 +382,29 @@ class MonitorViewModelTest {
     }
 
     @Test
+    fun reselectingTheSharedRangeKeepsLoadedHistoryWithNoNewRequests() = withMonitor {
+        model.selectRange(HistoryRange.SIX_HOURS)
+        enqueueRefresh()
+        refresh()
+        val before = model.state.value
+        val history = requireNotNull(before.cpu.history)
+        val requestCount = server.requestCount
+
+        model.selectRange(HistoryRange.SIX_HOURS)
+
+        assertEquals(HistoryRange.SIX_HOURS, model.state.value.range)
+        assertEquals(history, model.state.value.cpu.history)
+        assertEquals(before, model.state.value)
+        assertEquals(requestCount, server.requestCount)
+    }
+
+    @Test
     fun credentialChangesClearDockerAndSkipObsoleteResourceRequest() = withMonitor {
         enqueueRefresh()
         refresh()
+        val savedSelection = MonitorDestination.DockerContainerDetails(
+            dockerView().containers.first().id, model.state.value.containerNavigationScope,
+        )
         repeat(3) { awaitRequest() }
         server.enqueue(dashboard(17))
         server.enqueue(inventory().setHeadersDelay(1, TimeUnit.SECONDS))
@@ -389,6 +416,8 @@ class MonitorViewModelTest {
         model.saveSettings(store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "replacement-token", false)
         awaitSettings()
         assertEquals(1, model.state.value.credentialsRevision)
+        assertEquals("replacement-token", store.tokenFor(store.settings.baseUrl))
+        assertEquals(MonitorDestination.DockerInventory, savedSelection.forCredentialScope(model.state.value.containerNavigationScope))
         assertNull(model.state.value.docker.view(now))
         withTimeout(4_000) { obsolete.join() }
         assertEquals(5, server.requestCount)
@@ -424,7 +453,25 @@ class MonitorViewModelTest {
         model.saveSettings(server.url("/new").toString(), RefreshInterval.FIFTEEN_SECONDS, "", false)
         awaitSettings()
         assertEquals(4, model.state.value.credentialsRevision)
+        assertNull(store.tokenFor(store.settings.baseUrl))
         assertEquals(DockerState(), model.state.value.docker)
+    }
+
+    @Test
+    fun savedTokenRemovalIsAppliedOnlyWhenSettingsAreSaved() = withMonitor {
+        val savedUrl = store.settings.baseUrl
+        assertEquals("fixture-token", store.tokenFor(savedUrl))
+
+        model.saveSettings(savedUrl, RefreshInterval.FIFTEEN_SECONDS, "", remove = false)
+        awaitSettings()
+        assertEquals("fixture-token", store.tokenFor(savedUrl))
+        assertTrue(model.state.value.settings.hasToken)
+
+        model.saveSettings(savedUrl, RefreshInterval.FIFTEEN_SECONDS, "", remove = true)
+        awaitSettings()
+
+        assertNull(store.tokenFor(savedUrl))
+        assertFalse(model.state.value.settings.hasToken)
     }
 
     @Test

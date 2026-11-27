@@ -36,8 +36,9 @@ tests:
         exp_samples:
           - labels: '{}'
             value: 54
-      - expr: >-
-          max(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))
+      - expr: &latest_source >-
+          min(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])) and
+          (count(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])) == count(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])))
         eval_time: 5m7s
         exp_samples:
           - labels: '{}'
@@ -46,9 +47,145 @@ tests:
           100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])))
         eval_time: 7m
         exp_samples: []
-      - expr: >-
-          max(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m]))
+      - expr: &average_source >-
+          min(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m])) and
+          (count(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m])) == count(rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m])))
         eval_time: 7m
         exp_samples:
           - labels: '{}'
             value: 315
+
+  # Five-second fixture scrapes allow irate to still have two samples at age 45s.
+  - interval: 5s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0"}'
+        values: '0+5x24'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="1"}'
+        values: '0+1x15'
+    promql_expr_test:
+      - expr: *latest_source
+        eval_time: 1m30s
+        exp_samples:
+          - labels: '{}'
+            value: 75
+      - expr: *average_source
+        eval_time: 1m30s
+        exp_samples:
+          - labels: '{}'
+            value: 75
+      # The older contributor is exactly 45s old at this evaluation.
+      - expr: *latest_source
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 75
+      - expr: *average_source
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 75
+
+  # A 60s-old series drops out of irate but still contributes to rate.
+  - interval: 5s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0"}'
+        values: '0+5x24'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="1"}'
+        values: '0+1x12'
+    promql_expr_test:
+      - expr: *latest_source
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 120
+      - expr: *average_source
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 60
+
+  # A stale marker hides the instant timestamp while the old samples still
+  # produce a rate. The other replica has the same core ID and cannot verify it.
+  - interval: 5s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0",replica="a"}'
+        values: '0+5x96'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0",replica="b"}'
+        values: '0+1x15 stale'
+    promql_expr_test:
+      - expr: >-
+          count(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      - expr: >-
+          count(rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m]))
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      - expr: *latest_source
+        eval_time: 2m
+        exp_samples: []
+      - expr: *average_source
+        eval_time: 2m
+        exp_samples: []
+      # Coverage recovers when the old replica leaves both rate windows.
+      - expr: *latest_source
+        eval_time: 8m
+        exp_samples:
+          - labels: '{}'
+            value: 480
+      - expr: *average_source
+        eval_time: 8m
+        exp_samples:
+          - labels: '{}'
+            value: 480
+
+  # A newly seen core has a timestamp but needs two samples to contribute.
+  - interval: 5s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0"}'
+        values: '0+5x22'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="1"}'
+        values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 2'
+    promql_expr_test:
+      - expr: *latest_source
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 110
+      - expr: *average_source
+        eval_time: 2m
+        exp_samples:
+          - labels: '{}'
+            value: 110
+      - expr: >-
+          count(rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m]))
+        eval_time: 2m15s
+        exp_samples:
+          - labels: '{}'
+            value: 2
+      - expr: *latest_source
+        eval_time: 2m15s
+        exp_samples:
+          - labels: '{}'
+            value: 110
+      - expr: *average_source
+        eval_time: 2m15s
+        exp_samples:
+          - labels: '{}'
+            value: 110
+
+  - interval: 5s
+    input_series:
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0"}'
+        values: '1'
+    promql_expr_test:
+      - expr: *latest_source
+        eval_time: 15s
+        exp_samples: []
+      - expr: *average_source
+        eval_time: 15s
+        exp_samples: []
