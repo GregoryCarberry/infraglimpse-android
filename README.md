@@ -1,6 +1,6 @@
-# Yoga Monitor Android
+# InfraGlimpse Android
 
-A native Android companion for a self-hosted Grafana OSS instance. Version 0.7.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic and Docker containers, with dedicated detail screens and historical charts.
+A native Android companion for a self-hosted Grafana OSS instance. InfraGlimpse version 0.7.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic and Docker containers, with dedicated detail screens and historical charts. The application ID remains `dev.yogamonitor` for upgrade and stored-settings continuity.
 
 Choose a history range from 15 minutes to 24 hours. The default automatic refresh interval is 15 seconds. Settings preserves the saved interval and offers a **Manual** option. The dashboard refreshes on entry, resume and range changes. While the dashboard is visible and the activity is resumed, a monotonic clock schedules automatic refreshes from the previous start time. Slow requests skip elapsed slots, so the interval is a target. Tapping **Refresh** while idle starts a refresh and resets the automatic schedule. Taps during an active refresh are absorbed by that refresh.
 
@@ -21,7 +21,7 @@ Compose instrumentation tests run locally on a compatible emulator. GitHub Actio
 
 [Android CI](.github/workflows/android-ci.yml) runs on pull requests targeting `main` and pushes to `main`. It uses Ubuntu 24.04, Temurin JDK 17, Android SDK Platform 36 and Build Tools 35.0.0. It validates the Gradle wrapper and runs `testDebugUnitTest lintDebug assembleDebug`. Pull requests can read the Gradle cache, and pushes to `main` can update it.
 
-Unit tests use local fixtures and require no Grafana connection or credentials. Emulator testing remains local, and CI does not publish the debug APK. The workflow syntax and SDK command have been validated locally. The first hosted GitHub Actions run is pending.
+Unit tests use local fixtures and require no Grafana connection or credentials. Emulator testing remains local, and CI does not publish the debug APK. The workflow syntax and SDK command have been validated locally. GitHub Actions validates JVM tests, lint and a debug build for pull requests and pushes to `main`; emulator testing remains local.
 
 ## Connect to Grafana
 

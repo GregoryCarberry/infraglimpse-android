@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -393,6 +394,7 @@ private fun SettingsScreen(
         }
         if (state.busy) Text("Working…")
         state.message?.let { Text(it) }
+        AboutSection()
     }
     LaunchedEffect(state.message) {
         if (state.message == "Settings saved.") {
@@ -400,6 +402,24 @@ private fun SettingsScreen(
             token = ""
             remove = false
         }
+    }
+}
+
+@Composable
+internal fun AboutSection() {
+    val context = LocalContext.current
+    val versionName = context.packageManager
+        .getPackageInfo(context.packageName, 0)
+        .versionName
+        .orEmpty()
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(stringResource(R.string.about_title), style = MaterialTheme.typography.titleMedium)
+        Text(stringResource(R.string.app_name), style = MaterialTheme.typography.bodyLarge)
+        Text(stringResource(R.string.about_version, versionName), style = MaterialTheme.typography.bodyMedium)
+        Text(stringResource(R.string.about_description), style = MaterialTheme.typography.bodyMedium)
     }
 }
 
