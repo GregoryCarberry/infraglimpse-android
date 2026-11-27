@@ -1,22 +1,21 @@
 # Yoga Monitor Android
 
-A native Android companion for a self-hosted Grafana OSS instance on Yoga. Version 0.6.0 shows live CPU, RAM, root filesystem, Ethernet traffic and Docker container metrics. This release improves refresh scheduling, consolidates Docker snapshot retention and introduces Android CI.
+A native Android companion for a self-hosted Grafana OSS instance. Version 0.7.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic and Docker containers, with dedicated detail screens and historical charts.
 
 Choose a history range from 15 minutes to 24 hours. The default automatic refresh interval is 15 seconds. Settings preserves the saved interval and offers a **Manual** option. The dashboard refreshes on entry, resume and range changes. While the dashboard is visible and the activity is resumed, a monotonic clock schedules automatic refreshes from the previous start time. Slow requests skip elapsed slots, so the interval is a target. Tapping **Refresh** while idle starts a refresh and resets the automatic schedule. Taps during an active refresh are absorbed by that refresh.
 
-## Build and install
+## Build and test
 
 Use a full JDK 17 or 21, Android SDK Platform 36, and Android SDK Build Tools 35.0.0. Install Platform Tools for ADB. The app targets API 36 and runs on Android 8.0 (API 26) and later. The Gradle wrapper downloads Gradle 8.13 on first use. Dependency resolution needs Google Maven, Maven Central and the Gradle Plugin Portal. [Android Gradle Plugin compatibility](https://developer.android.com/build/releases/agp-8-13-0-release-notes)
 
-Open the repository root in Android Studio and select a Gradle JDK, or set `JAVA_HOME` and `ANDROID_HOME` in your shell. Use `gradlew.bat` on Windows. Use a Linux SDK for builds run inside WSL and a Windows SDK for builds run from Windows Android Studio.
+For WSL builds, use a Linux JDK and SDK, with `JAVA_HOME`, `ANDROID_HOME` and optionally `GRADLE_USER_HOME` set in the current shell or a user-local environment script. Do not commit machine-specific paths or edit shell startup files. Windows Android Studio uses its Windows JDK and SDK. A Windows-hosted emulator can be controlled from WSL through Windows ADB with an explicit emulator serial.
 
 ```sh
 sdkmanager "platforms;android-36" "build-tools;35.0.0" "platform-tools"
-./gradlew testDebugUnitTest lintDebug assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest
 ```
 
-The debug APK is signed automatically for local installation. A distributable release needs a separately managed signing key. Keep SDK paths, signing files and credentials outside version control.
+Compose instrumentation tests run locally on a compatible emulator. GitHub Actions runs JVM tests, lint and a debug build; it does not provision an emulator. The debug APK is locally debug-signed, not a production distribution artifact. Keep SDK paths, signing files and credentials outside version control.
 
 ## Continuous integration
 
@@ -78,3 +77,12 @@ The app requests inventory and exporter status first, then resources for selecte
 Inventory is stale at 180 seconds after the source's last successful inventory update. Resource readings are stale at 90 seconds after their source samples, and cAdvisor availability is unverified once its source sample reaches 90 seconds. The card updates these labels while the dashboard is resumed and identifies unverified source timestamps. Missing readings use an em dash. Empty, unavailable and incomplete inventories have distinct labels.
 
 The dashboard keeps the last successful Docker snapshot in one place. On failure or timeout, it labels retained observations as previous data when available. If only one resource query fails, the other can still show current readings. The two Docker requests share an 11-second budget, and the other panels update independently of Docker errors. The shared refresh sequence stays serialized.
+
+
+## Dashboard and navigation
+
+The compact dashboard summarizes CPU, RAM, root-disk and network readings and Docker inventory. Metric cards open dedicated detail screens with historical charts; history durations span 15 minutes to 24 hours. Docker inventory opens container details. Back navigation returns to the originating screen with dashboard and inventory state retained. Layouts adapt to narrow screens and larger text.
+
+Manual refresh is available on monitoring screens. The default automatic interval is 15 seconds; Settings offers supported intervals and Manual mode. Refresh work is serialized and follows dashboard visibility and activity lifecycle. Entry, resume and range changes trigger refresh; slow requests skip elapsed schedule slots and manual requests during an active refresh are coalesced. Status distinguishes current, stale, partial, previous, unavailable and unverified data.
+
+Compose semantics label actionable controls, history selection, grouped measurement summaries and saved-token removal. Automated semantics tests do not establish spoken TalkBack behavior. TalkBack speech, chart announcements, refresh-announcement coordination and Docker accessibility-focus restoration remain unverified or deferred. No accessibility certification or production-readiness claim is made.
