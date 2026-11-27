@@ -1,0 +1,189 @@
+package dev.yogamonitor.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.performClick
+import dev.yogamonitor.data.BYTES_PER_GIB
+import dev.yogamonitor.data.DiskData
+import dev.yogamonitor.data.MetricReading
+import dev.yogamonitor.metrics.HistoryRange
+import dev.yogamonitor.metrics.MetricPoint
+import dev.yogamonitor.metrics.MetricSeries
+import java.time.Duration
+import java.time.Instant
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+
+class DashboardAccessibilitySemanticsTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun summaryCardsGroupRepresentativeMeasurementsAndFreshness() {
+        composeRule.setContent {
+            MaterialTheme {
+                Column {
+                    CpuSummaryCard(currentCpu(), onOpen = {})
+                    RamSummaryCard(currentRam(), onOpen = {})
+                    DiskSummaryCard(currentDisk(), onOpen = {})
+                    NetworkSummaryCard(currentNetwork(), onOpen = {})
+                }
+            }
+        }
+
+        assertDescription("CPU", "Latest utilisation 25%", "Five-minute average 12.5%", "Current measurements")
+        assertDescription("RAM", "Latest utilisation 60%", "Available memory 4 GiB", "Current measurements")
+        assertDescription("Root disk", "Latest utilisation 40%", "Available capacity 60 GiB", "Current measurements")
+        assertDescription("Network", "Incoming (RX) 2 Mb/s", "Outgoing (TX) 1 Mb/s", "Current measurements")
+    }
+
+    @Test
+    fun unavailableAndStaleReadingsAreNotDescribedAsCurrent() {
+        val cpu = mutableStateOf(CpuState(updatedAt = now))
+        composeRule.setContent { MaterialTheme { CpuSummaryCard(cpu.value, onOpen = {}) } }
+
+        assertDescription("Latest utilisation Unavailable", "Measurements unavailable")
+        composeRule.onAllNodes(describes("Current measurements")).assertCountEquals(0)
+
+        composeRule.runOnIdle {
+            cpu.value = currentCpu().copy(
+                latest = reading(25.0, ageSeconds = 60),
+                average = reading(12.5, ageSeconds = 60),
+            )
+        }
+        assertDescription("Latest utilisation 25%", "Stale measurements")
+        composeRule.onAllNodes(describes("Current measurements")).assertCountEquals(0)
+    }
+
+    @Test
+    fun historyChipsExposeFullDurationsAndExactlyOneSelection() {
+        val selected = mutableStateOf(HistoryRange.ONE_HOUR)
+        val selections = mutableListOf<HistoryRange>()
+        composeRule.setContent {
+            MaterialTheme {
+                MonitoringControls(
+                    selected = selected.value,
+                    onRangeSelected = {
+                        selections += it
+                        selected.value = it
+                    },
+                    onRefresh = {},
+                )
+            }
+        }
+
+        val fifteen = composeRule.onNodeWithContentDescription("15 minutes")
+        val oneHour = composeRule.onNodeWithContentDescription("1 hour")
+        val sixHours = composeRule.onNodeWithContentDescription("6 hours")
+        val oneDay = composeRule.onNodeWithContentDescription("24 hours")
+        listOf(fifteen, oneHour, sixHours, oneDay).forEach { it.assertExists().assertHasClickAction() }
+        oneHour.assertIsSelected()
+        fifteen.assertIsNotSelected()
+        sixHours.assertIsNotSelected()
+        oneDay.assertIsNotSelected()
+        composeRule.onAllNodes(isSelected()).assertCountEquals(1)
+
+        sixHours.performClick()
+        composeRule.runOnIdle { assertEquals(listOf(HistoryRange.SIX_HOURS), selections) }
+        sixHours.assertIsSelected()
+        oneHour.assertIsNotSelected()
+        composeRule.onAllNodes(isSelected()).assertCountEquals(1)
+    }
+
+    @Test
+    fun refreshControlHasOneButtonActionWithIntendedLabel() {
+        var refreshCount = 0
+        composeRule.setContent {
+            MaterialTheme { MonitoringRefreshButton { refreshCount += 1 } }
+        }
+
+        val buttonRole = SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
+        val refresh = composeRule.onNodeWithContentDescription("Refresh monitoring data")
+        refresh.assert(buttonRole).assertHasClickAction().assertIsEnabled()
+        refresh.performClick()
+        composeRule.runOnIdle { assertEquals(1, refreshCount) }
+    }
+
+    private fun assertDescription(vararg fragments: String) {
+        val matcher = describes(*fragments)
+        composeRule.onNode(matcher).assert(matcher)
+    }
+
+    private fun describes(vararg fragments: String) = SemanticsMatcher("content description contains expected measurement context") { node ->
+        val descriptions = if (node.config.contains(SemanticsProperties.ContentDescription)) {
+            node.config[SemanticsProperties.ContentDescription]
+        } else {
+            emptyList()
+        }
+        val description = descriptions.joinToString(" ")
+        fragments.all(description::contains)
+    }
+
+    private fun reading(value: Double, ageSeconds: Long = 10) =
+        MetricReading(value, now, now.minusSeconds(ageSeconds))
+
+    private fun currentCpu() = CpuState(
+        history = MetricHistory(
+            now.minusSeconds(60), now, Duration.ofSeconds(15), null,
+            listOf(MetricPoint(now.minusSeconds(15), 25.0)),
+        ),
+        latest = reading(25.0),
+        average = reading(12.5),
+        updatedAt = now,
+    )
+
+    private fun currentRam() = RamState(
+        data = dev.yogamonitor.data.RamData(
+            utilisation = reading(60.0),
+            total = reading(8 * BYTES_PER_GIB),
+            available = reading(4 * BYTES_PER_GIB),
+        ),
+        history = MetricHistory(
+            now.minusSeconds(60), now, Duration.ofSeconds(15), null,
+            listOf(MetricPoint(now.minusSeconds(15), 60.0)),
+        ),
+        updatedAt = now,
+    )
+
+    private fun currentDisk() = DiskState(
+        data = DiskData(
+            total = reading(100 * BYTES_PER_GIB),
+            free = reading(60 * BYTES_PER_GIB),
+            available = reading(60 * BYTES_PER_GIB),
+        ),
+        history = MetricHistory(
+            now.minusSeconds(60), now, Duration.ofSeconds(15), null,
+            listOf(MetricPoint(now.minusSeconds(15), 40.0)),
+        ),
+        updatedAt = now,
+    )
+
+    private fun currentNetwork() = NetworkState(
+        rx = reading(2.0),
+        tx = reading(1.0),
+        history = NetworkHistory(
+            now.minusSeconds(60), now, Duration.ofSeconds(15),
+            listOf(
+                MetricSeries("RX", listOf(MetricPoint(now.minusSeconds(15), 2.0))),
+                MetricSeries("TX", listOf(MetricPoint(now.minusSeconds(15), 1.0))),
+            ),
+        ),
+        updatedAt = now,
+    )
+
+    private val now: Instant = Instant.now()
+}
