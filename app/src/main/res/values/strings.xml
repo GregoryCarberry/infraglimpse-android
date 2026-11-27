@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Yoga Monitor</string>
+    <string name="app_name">InfraGlimpse</string>
     <string name="refresh_monitoring_data">Refresh monitoring data</string>
     <string name="settings">Settings</string>
     <string name="back">Back</string>

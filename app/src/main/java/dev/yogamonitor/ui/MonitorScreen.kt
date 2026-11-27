@@ -157,7 +157,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                 TopAppBar(
                     title = {
                         val title = when (current) {
-                            MonitorDestination.Dashboard -> "Yoga Monitor"
+                            MonitorDestination.Dashboard -> stringResource(R.string.app_name)
                             MonitorDestination.CpuDetails -> "CPU details"
                             MonitorDestination.RamDetails -> "RAM details"
                             MonitorDestination.DiskDetails -> "Root disk details"
