@@ -5,7 +5,7 @@ All notable changes to InfraGlimpse are documented here.
 ## Unreleased
 
 ### Changed
-- Planned v0.8.0 branding work introduces the InfraGlimpse product name and a read-only About section while retaining the existing Android application ID and monitoring behaviour.
+- v0.8.0 branding work introduces the InfraGlimpse product name, connected-node launcher icon and read-only About section while retaining the existing Android application ID and monitoring behaviour.
 
 ## [0.7.0]
 
