@@ -416,6 +416,7 @@ class MonitorViewModelTest {
         model.saveSettings(store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "replacement-token", false)
         awaitSettings()
         assertEquals(1, model.state.value.credentialsRevision)
+        assertEquals("replacement-token", store.tokenFor(store.settings.baseUrl))
         assertEquals(MonitorDestination.DockerInventory, savedSelection.forCredentialScope(model.state.value.containerNavigationScope))
         assertNull(model.state.value.docker.view(now))
         withTimeout(4_000) { obsolete.join() }
@@ -452,7 +453,25 @@ class MonitorViewModelTest {
         model.saveSettings(server.url("/new").toString(), RefreshInterval.FIFTEEN_SECONDS, "", false)
         awaitSettings()
         assertEquals(4, model.state.value.credentialsRevision)
+        assertNull(store.tokenFor(store.settings.baseUrl))
         assertEquals(DockerState(), model.state.value.docker)
+    }
+
+    @Test
+    fun savedTokenRemovalIsAppliedOnlyWhenSettingsAreSaved() = withMonitor {
+        val savedUrl = store.settings.baseUrl
+        assertEquals("fixture-token", store.tokenFor(savedUrl))
+
+        model.saveSettings(savedUrl, RefreshInterval.FIFTEEN_SECONDS, "", remove = false)
+        awaitSettings()
+        assertEquals("fixture-token", store.tokenFor(savedUrl))
+        assertTrue(model.state.value.settings.hasToken)
+
+        model.saveSettings(savedUrl, RefreshInterval.FIFTEEN_SECONDS, "", remove = true)
+        awaitSettings()
+
+        assertNull(store.tokenFor(savedUrl))
+        assertFalse(model.state.value.settings.hasToken)
     }
 
     @Test

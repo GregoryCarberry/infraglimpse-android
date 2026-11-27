@@ -17,12 +17,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -62,6 +64,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -339,10 +342,11 @@ private fun SettingsScreen(
             singleLine = true,
         )
         if (state.settings.hasToken && token.isEmpty()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = remove, onCheckedChange = { remove = it }, enabled = !state.busy)
-                Text("Remove saved token")
-            }
+            SavedTokenRemovalToggle(
+                checked = remove,
+                enabled = !state.busy,
+                onCheckedChange = { remove = it },
+            )
         }
         Text("Client certificate", style = MaterialTheme.typography.titleMedium)
         val savedUrlIsCurrent = state.settings.baseUrl.isNotEmpty() && url == state.settings.baseUrl
@@ -396,6 +400,29 @@ private fun SettingsScreen(
             token = ""
             remove = false
         }
+    }
+}
+
+@Composable
+internal fun SavedTokenRemovalToggle(
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = onCheckedChange,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+        Text("Remove saved token")
     }
 }
 
