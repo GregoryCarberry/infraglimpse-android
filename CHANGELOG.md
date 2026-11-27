@@ -2,7 +2,7 @@
 
 All notable changes to Yoga Monitor are documented here.
 
-## [0.7.0] - Unreleased
+## [0.7.0]
 
 ### Added
 - Compact dashboard summaries for CPU, RAM, root filesystem and network measurements, with dedicated detail screens and historical charts.
