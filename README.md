@@ -1,6 +1,6 @@
 # InfraGlimpse Android
 
-A native Android companion for a personal home-lab Grafana OSS instance and portfolio demonstration. InfraGlimpse version 0.9.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic, Docker containers and optional Pi-hole operational readings, with dedicated detail screens and historical charts. It is designed for this monitoring setup rather than as a general-purpose Grafana client. The application ID remains `dev.yogamonitor` for upgrade and stored-settings continuity. The source repository is [GregoryCarberry/infraglimpse-android](https://github.com/GregoryCarberry/infraglimpse-android).
+A native Android companion for a personal home-lab Grafana OSS instance and portfolio demonstration. InfraGlimpse version 1.0.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic, Docker containers and optional Pi-hole operational readings, with dedicated detail screens and historical charts. It is a stable personal monitoring application for this setup, not a general-purpose Grafana client. The application ID remains `dev.yogamonitor` for upgrade and stored-settings continuity. The source repository is [GregoryCarberry/infraglimpse-android](https://github.com/GregoryCarberry/infraglimpse-android).
 
 <img src="docs/infraglimpse-logo.png" alt="InfraGlimpse logo" width="420">
 
@@ -72,7 +72,7 @@ The disk chart follows the dashboard range and the requested steps in the CPU ta
 
 Both directions use the selected dashboard range and the requested steps in the CPU table. The chart uses a shared Mb/s scale based on the plotted data and leaves gaps for missing points. Each current reading shows its source counter sample age and is flagged stale at 45 seconds when the timestamp is valid. A reading with a missing or invalid timestamp is labeled **Source freshness unverified**, including after a successful refresh. A per-direction query error leaves the other direction's valid data available. A failed transport refresh retains the previous data with its previous-data label.
 
-JUnit covers query construction, data-frame parsing, precision, missing values, partial failures and the shared mTLS transport. Run `promtool test rules app/src/test/resources/promql/*.yml` for synthetic CPU, network and Docker checks. The v0.3.0 disk readings were verified against Grafana on a physical Android phone. The v0.4.0 network panel was verified on a physical Android phone. RX/TX activity closely followed Grafana during a qBittorrent download and NAS transfer. History-range switching and CPU/RAM/disk regression checks passed. No exact numerical accuracy comparison was recorded. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
+JUnit covers query construction, data-frame parsing, precision, missing values, partial failures and the shared mTLS transport. Run `promtool test rules app/src/test/resources/promql/*.yml` for synthetic CPU, network and Docker checks. Numerical comparisons are subject to scrape timing, changing workloads and display rounding; aligned verification passed for the available readings, while exact network precision and source-age alignment remain observational limitations. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
 
 ## Live Docker
 
