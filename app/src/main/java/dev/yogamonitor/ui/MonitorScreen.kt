@@ -199,6 +199,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                 is MonitorDestination.Settings -> SettingsScreen(state, model, selectClientCertificate, modifier)
                 MonitorDestination.Dashboard -> Dashboard(
                     state,
+                    piHoleFreshness = model.piHoleFreshness,
                     onOpenCpu = { navigate(MonitorDestination.CpuDetails) },
                     onOpenRam = { navigate(MonitorDestination.RamDetails) },
                     onOpenDisk = { navigate(MonitorDestination.DiskDetails) },
@@ -256,6 +257,7 @@ private fun MonitorToolbarAction(
 @Composable
 private fun Dashboard(
     state: MonitorState,
+    piHoleFreshness: Duration,
     onOpenCpu: () -> Unit,
     onOpenRam: () -> Unit,
     onOpenDisk: () -> Unit,
@@ -275,6 +277,9 @@ private fun Dashboard(
         item(key = "Disk") { DiskSummaryCard(state.disk, onOpenDisk) }
         item(key = "Network") { NetworkSummaryCard(state.network, onOpenNetwork) }
         item(key = "Docker") { DockerSummaryCard(state.docker, onOpenDocker) }
+        if (state.piHoleConfigured) item(key = "Pi-hole") {
+            PiHoleSummaryCard(state.piHole, piHoleFreshness)
+        }
     }
 }
 

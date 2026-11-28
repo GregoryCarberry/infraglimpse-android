@@ -162,6 +162,7 @@ internal data class MonitorState(
     val network: NetworkState = NetworkState(),
     val docker: DockerState = DockerState(),
     val piHole: PiHoleState = PiHoleState(),
+    val piHoleConfigured: Boolean = false,
     val credentialsRevision: Int = 0,
     // Save routes across rotation without reusing selections in a new ViewModel or credential context.
     val containerNavigationScope: UUID = UUID.randomUUID(),
@@ -180,7 +181,7 @@ internal class MonitorViewModel(
     scope: CoroutineScope,
     private val dockerRefreshBudgetMillis: Long = DOCKER_REFRESH_BUDGET_MILLIS,
     private val piHoleSelector: PiHoleTargetSelector? = null,
-    private val piHoleFreshness: Duration = Duration.ofSeconds(45),
+    internal val piHoleFreshness: Duration = Duration.ofSeconds(45),
     private val piHoleRefreshBudgetMillis: Long = PIHOLE_REFRESH_BUDGET_MILLIS,
 ) : ViewModel(scope) {
     constructor(application: Application) : this(
@@ -193,7 +194,7 @@ internal class MonitorViewModel(
 
     private val grafanaRequest = Mutex()
     private var pendingSelection: CertificateSelection? = null
-    private val mutableState = MutableStateFlow(MonitorState(store.read()))
+    private val mutableState = MutableStateFlow(MonitorState(store.read(), piHoleConfigured = piHoleSelector != null))
     val state = mutableState.asStateFlow()
 
     fun selectRange(range: HistoryRange) {

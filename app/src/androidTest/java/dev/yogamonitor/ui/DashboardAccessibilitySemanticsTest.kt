@@ -19,6 +19,10 @@ import androidx.compose.ui.test.performClick
 import dev.yogamonitor.data.BYTES_PER_GIB
 import dev.yogamonitor.data.DiskData
 import dev.yogamonitor.data.MetricReading
+import dev.yogamonitor.data.PiHoleMetric
+import dev.yogamonitor.data.PiHoleMetricStatus
+import dev.yogamonitor.data.PiHoleSnapshot
+import dev.yogamonitor.data.PiHoleState
 import dev.yogamonitor.metrics.HistoryRange
 import dev.yogamonitor.metrics.MetricPoint
 import dev.yogamonitor.metrics.MetricSeries
@@ -116,6 +120,47 @@ class DashboardAccessibilitySemanticsTest {
         refresh.assert(buttonRole).assertHasClickAction().assertIsEnabled()
         refresh.performClick()
         composeRule.runOnIdle { assertEquals(1, refreshCount) }
+    }
+
+    @Test
+    fun piHoleCardDescribesValuesUnitsAndExporterSeparately() {
+        val sample = now.minusSeconds(5)
+        val snapshot = PiHoleSnapshot(
+            now,
+            PiHoleMetric(false, sample, PiHoleMetricStatus.CURRENT),
+            PiHoleMetric(0.0, sample, PiHoleMetricStatus.CURRENT),
+            PiHoleMetric(0.0, sample, PiHoleMetricStatus.CURRENT),
+            PiHoleMetric(false, sample, PiHoleMetricStatus.CURRENT),
+        )
+        composeRule.setContent {
+            MaterialTheme { PiHoleSummaryCard(PiHoleState(current = snapshot), Duration.ofSeconds(45), now) }
+        }
+        assertDescription("Pi-hole", "Status Disabled", "DNS queries today 0", "Ads blocked today 0%")
+        assertDescription("Exporter scrape Scrape unavailable", "Partial data")
+    }
+
+    @Test
+    fun piHoleRetainedDataIsMarkedPreviousAndStale() {
+        val snapshot = PiHoleSnapshot(
+            now,
+            PiHoleMetric(true, now.minusSeconds(60), PiHoleMetricStatus.STALE),
+            PiHoleMetric(12.0, now.minusSeconds(60), PiHoleMetricStatus.STALE),
+            PiHoleMetric(50.0, now.minusSeconds(60), PiHoleMetricStatus.STALE),
+            PiHoleMetric(true, now.minusSeconds(60), PiHoleMetricStatus.STALE),
+        )
+        composeRule.setContent {
+            MaterialTheme { PiHoleSummaryCard(PiHoleState(previous = snapshot), Duration.ofSeconds(45), now) }
+        }
+        assertDescription("Previous data retained", "Previous data")
+        assertDescription("DNS queries today 12 · stale", "Ads blocked today 50% · stale")
+    }
+
+    @Test
+    fun piHoleLoadingStateIsAnnouncedWithoutInventingValues() {
+        composeRule.setContent {
+            MaterialTheme { PiHoleSummaryCard(PiHoleState(loading = true), Duration.ofSeconds(45), now) }
+        }
+        assertDescription("Pi-hole", "Refreshing Pi-hole", "DNS queries today Unavailable")
     }
 
     private fun assertDescription(vararg fragments: String) {
