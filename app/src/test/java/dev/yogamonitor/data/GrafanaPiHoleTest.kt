@@ -88,6 +88,25 @@ class GrafanaPiHoleTest {
     }
 
     @Test
+    fun missingSourcePartnerIsUnverifiedEvenWhenValueExists() {
+        val result = parse(response(value(PiHoleQueryPart.QUERIES_TODAY, 12.0, now))) as GrafanaPiHoleResult.Data
+        assertEquals(PiHoleMetricStatus.UNVERIFIED, result.snapshot.queriesToday.status)
+    }
+
+    @Test
+    fun freshnessReevaluatesAsTheClockAdvances() {
+        val sample = now.minusSeconds(10)
+        val result = parse(response(
+            value(PiHoleQueryPart.QUERIES_TODAY, 12.0, sample),
+            timestamp(PiHoleQueryPart.QUERIES_TODAY_TIME, sample),
+        )) as GrafanaPiHoleResult.Data
+        assertEquals(PiHoleMetricStatus.CURRENT, result.snapshot.queriesToday.status)
+        assertEquals(PiHoleMetricStatus.CURRENT, result.snapshot.at(now.plusSeconds(20), Duration.ofSeconds(45)).queriesToday.status)
+        assertEquals(PiHoleMetricStatus.STALE, result.snapshot.at(now.plusSeconds(40), Duration.ofSeconds(45)).queriesToday.status)
+        assertEquals(sample, result.snapshot.at(now.plusSeconds(40), Duration.ofSeconds(45)).queriesToday.sampleAt)
+    }
+
+    @Test
     fun preservesValidPartialResultsAndRejectsAmbiguousSeries() {
         val sample = now.minusSeconds(2)
         val partial = parse(response(
@@ -103,6 +122,14 @@ class GrafanaPiHoleTest {
         )
         val duplicateResult = parse(duplicate) as GrafanaPiHoleResult.Data
         assertEquals(PiHoleMetricStatus.UNVERIFIED, duplicateResult.snapshot.adsPercentageToday.status)
+
+        val additionalLabel = parse(response(
+            PiHoleQueryPart.ADS_PERCENTAGE_TODAY to frame(
+                JSONArray().put(now.toEpochMilli()), JSONArray().put(81.5), extraLabel = true,
+            ),
+            timestamp(PiHoleQueryPart.ADS_PERCENTAGE_TODAY_TIME, sample),
+        )) as GrafanaPiHoleResult.Data
+        assertEquals(PiHoleMetricStatus.CURRENT, additionalLabel.snapshot.adsPercentageToday.status)
     }
 
     @Test
@@ -126,6 +153,8 @@ class GrafanaPiHoleTest {
 
     @Test
     fun rejectsUnsafeSelectors() {
+        assertThrowsIllegal { GrafanaPiHoleQuery(now, target, Duration.ZERO) }
+        assertThrowsIllegal { GrafanaPiHoleQuery(now, target, Duration.ofSeconds(-1)) }
         assertThrowsIllegal { PiHoleTargetSelector("fixture\"", "fixture:9100") }
         assertThrowsIllegal { PiHoleTargetSelector("fixture", "fixture,other") }
     }
@@ -146,12 +175,16 @@ class GrafanaPiHoleTest {
     private fun timestamp(part: PiHoleQueryPart, sample: Instant): Pair<PiHoleQueryPart, JSONObject> =
         part to frame(JSONArray().put(now.toEpochMilli()), JSONArray().put(sample.epochSecond.toDouble()))
 
-    private fun frame(times: JSONArray, values: JSONArray): JSONObject = JSONObject()
+    private fun frame(times: JSONArray, values: JSONArray, extraLabel: Boolean = false): JSONObject {
+        val labels = JSONObject().put("job", target.job).put("instance", target.instance)
+        if (extraLabel) labels.put("exporter", "fixture")
+        return JSONObject()
         .put("schema", JSONObject().put("fields", JSONArray()
             .put(JSONObject().put("name", "Time").put("type", "time"))
             .put(JSONObject().put("name", "Value").put("type", "number")
-                .put("labels", JSONObject().put("job", target.job).put("instance", target.instance)))))
+                .put("labels", labels))))
         .put("data", JSONObject().put("values", JSONArray().put(times).put(values)))
+    }
 
     private fun requestBody(body: RequestBody): Buffer = Buffer().also { body.writeTo(it) }
 

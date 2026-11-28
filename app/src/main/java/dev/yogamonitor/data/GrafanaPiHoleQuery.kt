@@ -37,6 +37,10 @@ internal class GrafanaPiHoleQuery(
     val target: PiHoleTargetSelector,
     val freshness: Duration,
 ) {
+    init {
+        require(!freshness.isZero && !freshness.isNegative) { "Pi-hole freshness duration must be positive" }
+    }
+
     fun body(): RequestBody {
         val labels = target.labels()
         val status = "pihole_status{$labels}"

@@ -89,7 +89,13 @@ internal class GrafanaClient(
         onFailure = { GrafanaPiHoleResult.Failure(it) },
     ) { status, body ->
         val result = parseGrafanaPiHoleResponse(body, query)
-        if (status == 200) result else GrafanaPiHoleResult.Failure(ConnectionResult.QUERY_ERROR)
+        if (status == 200 || (status == 207 || status == 400) &&
+            result is GrafanaPiHoleResult.Data && result.snapshot.hasUsableMetric()
+        ) {
+            result
+        } else {
+            GrafanaPiHoleResult.Failure(ConnectionResult.QUERY_ERROR)
+        }
     }
 
     suspend fun queryDocker(

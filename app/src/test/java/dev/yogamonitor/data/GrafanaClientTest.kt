@@ -84,6 +84,54 @@ class GrafanaClientTest {
     }
 
     @Test
+    fun preservesStructuredPiHolePartialResponsesButRejectsMalformedErrors() = withServer { server, client ->
+        val query = GrafanaPiHoleQuery(
+            Instant.parse("2026-01-02T12:00:00Z"),
+            PiHoleTargetSelector("fixture", "fixture:9100"),
+            java.time.Duration.ofSeconds(45),
+        )
+        server.enqueue(MockResponse().setResponseCode(207).setBody(piHolePartialBody(query)))
+        server.enqueue(MockResponse().setResponseCode(400).setBody(piHolePartialBody(query)))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("{\"error\":\"malformed fixture\"}"))
+        assertTrue(client.queryPiHole(server.url("/"), "fixture-token", null, query) is GrafanaPiHoleResult.Data)
+        assertTrue(client.queryPiHole(server.url("/"), "fixture-token", null, query) is GrafanaPiHoleResult.Data)
+        assertEquals(
+            GrafanaPiHoleResult.Failure(ConnectionResult.QUERY_ERROR),
+            client.queryPiHole(server.url("/"), "fixture-token", null, query),
+        )
+    }
+
+    @Test
+    fun sendsPiHoleQueryThroughBearerAndMutualTlsTransport() = withMutualTls { server, client, identity, credential ->
+        val query = GrafanaPiHoleQuery(
+            Instant.parse("2026-01-02T12:00:00Z"),
+            PiHoleTargetSelector("fixture", "fixture:9100"),
+            java.time.Duration.ofSeconds(45),
+        )
+        server.enqueue(MockResponse().setBody(piHolePartialBody(query)))
+        assertTrue(client.queryPiHole(server.url("/"), "fixture-token", identity, query) is GrafanaPiHoleResult.Data)
+        val request = requireNotNull(server.takeRequest(2, TimeUnit.SECONDS))
+        assertEquals("Bearer fixture-token", request.getHeader("Authorization"))
+        assertEquals(credential.certificate, request.handshake?.peerCertificates?.firstOrNull())
+    }
+
+    @Test
+    fun cancelsPiHoleCallThroughTheSharedTransport() = withMutualTls { server, client, identity, _ ->
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val query = GrafanaPiHoleQuery(
+            Instant.parse("2026-01-02T12:00:00Z"),
+            PiHoleTargetSelector("fixture", "fixture:9100"),
+            java.time.Duration.ofSeconds(45),
+        )
+        val refresh = launch { client.queryPiHole(server.url("/"), "fixture-token", identity, query) }
+        try {
+            withContext(Dispatchers.IO) { server.takeRequest(5, TimeUnit.SECONDS) }
+        } finally {
+            refresh.cancelAndJoin()
+        }
+    }
+
+    @Test
     fun sendsBothDockerPhasesThroughMutualTlsAndPreservesPartialData() =
         withMutualTls { server, client, identity, credential ->
             val query = GrafanaDockerQuery(Instant.parse("2026-01-02T12:00:00Z"))
@@ -357,5 +405,20 @@ class GrafanaClientTest {
             server.start()
             runBlocking { test(server, client) }
         }
+    }
+
+    private fun piHolePartialBody(query: GrafanaPiHoleQuery): String {
+        fun frame(value: Double): JSONObject = JSONObject()
+            .put("schema", JSONObject().put("fields", org.json.JSONArray()
+                .put(JSONObject().put("name", "Time").put("type", "time"))
+                .put(JSONObject().put("name", "Value").put("type", "number")
+                    .put("labels", JSONObject().put("job", query.target.job).put("instance", query.target.instance)))))
+            .put("data", JSONObject().put("values", org.json.JSONArray()
+                .put(org.json.JSONArray().put(query.evaluatedAt.toEpochMilli()))
+                .put(org.json.JSONArray().put(value))))
+        return JSONObject().put("results", JSONObject()
+            .put(PiHoleQueryPart.STATUS.ref, JSONObject().put("frames", org.json.JSONArray().put(frame(1.0))))
+            .put(PiHoleQueryPart.STATUS_TIME.ref, JSONObject().put("frames", org.json.JSONArray().put(frame(query.evaluatedAt.epochSecond.toDouble())))))
+            .toString()
     }
 }

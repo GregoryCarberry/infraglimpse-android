@@ -17,7 +17,18 @@ internal data class PiHoleSnapshot(
     val queriesToday: PiHoleMetric<Double>,
     val adsPercentageToday: PiHoleMetric<Double>,
     val exporterUp: PiHoleMetric<Boolean>,
-)
+) {
+    internal fun hasUsableMetric(): Boolean = listOf(enabled, queriesToday, adsPercentageToday, exporterUp)
+        .any { it.status == PiHoleMetricStatus.CURRENT || it.status == PiHoleMetricStatus.STALE }
+
+    /** Re-evaluate clock-dependent freshness without changing source provenance. */
+    internal fun at(now: Instant, maxAge: Duration): PiHoleSnapshot = copy(
+        enabled = enabled.at(now, evaluatedAt, maxAge),
+        queriesToday = queriesToday.at(now, evaluatedAt, maxAge),
+        adsPercentageToday = adsPercentageToday.at(now, evaluatedAt, maxAge),
+        exporterUp = exporterUp.at(now, evaluatedAt, maxAge),
+    )
+}
 
 internal sealed interface GrafanaPiHoleResult {
     data class Data(val snapshot: PiHoleSnapshot) : GrafanaPiHoleResult
@@ -52,6 +63,7 @@ internal fun classifyPiHoleMetric(
     maxAge: Duration,
     valid: (Double) -> Boolean,
 ): PiHoleMetric<Double> {
+    require(!maxAge.isZero && !maxAge.isNegative) { "Pi-hole freshness duration must be positive" }
     if (value == null || !value.isFinite() || !valid(value)) {
         return PiHoleMetric(null, sampleAt, PiHoleMetricStatus.UNVERIFIED)
     }
@@ -64,4 +76,11 @@ internal fun classifyPiHoleMetric(
     } else {
         PiHoleMetric(value, sampleAt, PiHoleMetricStatus.CURRENT)
     }
+}
+
+private fun <T> PiHoleMetric<T>.at(now: Instant, evaluatedAt: Instant, maxAge: Duration): PiHoleMetric<T> {
+    if (status == PiHoleMetricStatus.UNAVAILABLE || status == PiHoleMetricStatus.UNVERIFIED) return this
+    val sample = sampleAt ?: return copy(value = null, status = PiHoleMetricStatus.UNVERIFIED)
+    if (sample.isAfter(evaluatedAt) || sample.isAfter(now)) return copy(value = null, status = PiHoleMetricStatus.UNVERIFIED)
+    return copy(status = if (Duration.between(sample, now) >= maxAge) PiHoleMetricStatus.STALE else PiHoleMetricStatus.CURRENT)
 }
