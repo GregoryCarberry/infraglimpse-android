@@ -1,4 +1,4 @@
-# Yoga Monitor Android
+# InfraGlimpse Android
 
 - Build a native Kotlin app with Jetpack Compose and Material 3. Keep the UI independent of Grafana response formats and avoid WebViews.
 - Verify Grafana versions, data source UIDs, and exporter labels before wiring up live metrics. Label sample panels and preserve clear loading, empty and error states for live panels.

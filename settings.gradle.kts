@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Yoga Monitor Android"
+rootProject.name = "InfraGlimpse Android"
 include(":app")
