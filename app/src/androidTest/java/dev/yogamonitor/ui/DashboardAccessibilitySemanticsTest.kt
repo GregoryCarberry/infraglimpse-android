@@ -1,8 +1,14 @@
 package dev.yogamonitor.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -23,6 +29,7 @@ import dev.yogamonitor.data.PiHoleMetric
 import dev.yogamonitor.data.PiHoleMetricStatus
 import dev.yogamonitor.data.PiHoleSnapshot
 import dev.yogamonitor.data.PiHoleState
+import dev.yogamonitor.data.Settings
 import dev.yogamonitor.metrics.HistoryRange
 import dev.yogamonitor.metrics.MetricPoint
 import dev.yogamonitor.metrics.MetricSeries
@@ -161,6 +168,55 @@ class DashboardAccessibilitySemanticsTest {
             MaterialTheme { PiHoleSummaryCard(PiHoleState(loading = true), Duration.ofSeconds(45), now) }
         }
         assertDescription("Pi-hole", "Refreshing Pi-hole", "DNS queries today Unavailable")
+    }
+
+    @Test
+    fun piHoleSectionIsHiddenUntilConfiguredAndFitsNarrowLargeTextLayouts() {
+        val configuredState = mutableStateOf(false)
+        val scaleState = mutableStateOf(1f)
+        val configured = MonitorState(
+            settings = Settings(),
+            piHole = PiHoleState(current = PiHoleSnapshot(
+                now,
+                PiHoleMetric(true, now, PiHoleMetricStatus.CURRENT),
+                PiHoleMetric(0.0, now, PiHoleMetricStatus.CURRENT),
+                PiHoleMetric(0.0, now, PiHoleMetricStatus.CURRENT),
+                PiHoleMetric(true, now, PiHoleMetricStatus.CURRENT),
+            )),
+            piHoleConfigured = true,
+        )
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides androidx.compose.ui.unit.Density(1f, scaleState.value)) {
+                MaterialTheme {
+                    Box(Modifier.width(320.dp)) {
+                        PiHoleDashboardSection(if (configuredState.value) configured else MonitorState(Settings()), Duration.ofSeconds(45))
+                    }
+                }
+            }
+        }
+        composeRule.onAllNodes(describes("Pi-hole")).assertCountEquals(0)
+        listOf(1f, 1.5f, 2f).forEach { scale ->
+            composeRule.runOnIdle { configuredState.value = true; scaleState.value = scale }
+            composeRule.onAllNodes(describes("DNS queries today 0", "Ads blocked today 0%")).assertCountEquals(1)
+        }
+    }
+
+    @Test
+    fun piHoleFreshnessReevaluatesWithoutAnotherNetworkResult() {
+        val clock = mutableStateOf(now)
+        val snapshot = PiHoleSnapshot(
+            now,
+            PiHoleMetric(true, now, PiHoleMetricStatus.CURRENT),
+            PiHoleMetric(12.0, now, PiHoleMetricStatus.CURRENT),
+            PiHoleMetric(50.0, now, PiHoleMetricStatus.CURRENT),
+            PiHoleMetric(true, now, PiHoleMetricStatus.CURRENT),
+        )
+        composeRule.setContent {
+            MaterialTheme { PiHoleSummaryCard(PiHoleState(current = snapshot), Duration.ofSeconds(45), clock.value) }
+        }
+        assertDescription("Current measurements")
+        composeRule.runOnIdle { clock.value = now.plusSeconds(45) }
+        assertDescription("Stale measurements", "DNS queries today 12 · stale")
     }
 
     private fun assertDescription(vararg fragments: String) {

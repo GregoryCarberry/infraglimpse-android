@@ -162,6 +162,7 @@ internal data class MonitorState(
     val network: NetworkState = NetworkState(),
     val docker: DockerState = DockerState(),
     val piHole: PiHoleState = PiHoleState(),
+    val piHoleSelector: PiHoleTargetSelector? = null,
     val piHoleConfigured: Boolean = false,
     val credentialsRevision: Int = 0,
     // Save routes across rotation without reusing selections in a new ViewModel or credential context.
@@ -194,7 +195,15 @@ internal class MonitorViewModel(
 
     private val grafanaRequest = Mutex()
     private var pendingSelection: CertificateSelection? = null
-    private val mutableState = MutableStateFlow(MonitorState(store.read(), piHoleConfigured = piHoleSelector != null))
+    private val initialSettings = store.read()
+    private val initialPiHoleSelector = piHoleSelector ?: initialSettings.piHoleSelector
+    private val mutableState = MutableStateFlow(
+        MonitorState(
+            initialSettings,
+            piHoleSelector = initialPiHoleSelector,
+            piHoleConfigured = initialPiHoleSelector != null,
+        ),
+    )
     val state = mutableState.asStateFlow()
 
     fun selectRange(range: HistoryRange) {
@@ -223,7 +232,7 @@ internal class MonitorViewModel(
                 cpu = previousCpu.copy(loading = true),
                 ram = previousRam.copy(loading = true), disk = previousDisk.copy(loading = true),
                 network = previousNetwork.copy(loading = true), docker = previousDocker.copy(loading = true),
-                piHole = if (piHoleSelector == null) previousPiHole else previousPiHole.copy(loading = true),
+                piHole = if (startingState.piHoleSelector == null) previousPiHole else previousPiHole.copy(loading = true),
             )
         }
         data class LivePanels(val cpu: CpuState, val ram: RamState, val disk: DiskState, val network: NetworkState)
@@ -345,11 +354,11 @@ internal class MonitorViewModel(
             }
             currentCoroutineContext().ensureActive()
             applyDocker(docker)
-            if (piHoleSelector != null) {
+            if (startingState.piHoleSelector != null) {
                 val piHole = withTimeoutOrNull(piHoleRefreshBudgetMillis) {
                     grafana.queryPiHole(
                         saved.url, saved.token, saved.identity,
-                        GrafanaPiHoleQuery(now(), piHoleSelector, piHoleFreshness),
+                        GrafanaPiHoleQuery(now(), startingState.piHoleSelector, piHoleFreshness),
                     )
                 }?.let { previousPiHole.updated(it).copy(loading = false) }
                     ?: previousPiHole.updated(GrafanaPiHoleResult.Failure(ConnectionResult.NETWORK_ERROR))
@@ -369,7 +378,14 @@ internal class MonitorViewModel(
         }
     }
 
-    fun saveSettings(url: String, refresh: RefreshInterval, token: String, remove: Boolean) {
+    fun saveSettings(
+        url: String,
+        refresh: RefreshInterval,
+        token: String,
+        remove: Boolean,
+        piHoleJob: String = "",
+        piHoleInstance: String = "",
+    ) {
         val baseUrl = if (url.isBlank()) "" else parseGrafanaUrl(url)?.toString()
         val replacement = token.trim().ifEmpty { null }
         if (baseUrl == null) {
@@ -380,9 +396,22 @@ internal class MonitorViewModel(
             mutableState.update { it.copy(message = "A valid token requires a Grafana URL and printable characters without spaces.") }
             return
         }
+        val job = piHoleJob.trim()
+        val instance = piHoleInstance.trim()
+        if ((job.isEmpty()) != (instance.isEmpty())) {
+            mutableState.update { it.copy(message = "Enter both Pi-hole Prometheus selectors, or clear both to disable monitoring.") }
+            return
+        }
+        val selector = if (job.isEmpty()) null else runCatching { PiHoleTargetSelector(job, instance) }.getOrElse {
+            mutableState.update { it.copy(message = "Enter valid Pi-hole Prometheus selectors, or clear both to disable monitoring.") }
+            return
+        }
         settingsAction {
-            store.save(baseUrl, refresh, replacement, remove)
-            if (state.value.settings.baseUrl != baseUrl || replacement != null || remove) clearLiveMetrics()
+            store.save(baseUrl, refresh, replacement, remove, selector?.job, selector?.instance)
+            val selectorChanged = state.value.piHoleSelector != selector
+            if (state.value.settings.baseUrl != baseUrl || replacement != null || remove || selectorChanged) {
+                clearLiveMetrics(selector)
+            }
             "Settings saved."
         }
     }
@@ -481,11 +510,13 @@ internal class MonitorViewModel(
         }
     }
 
-    private fun clearLiveMetrics() {
+    private fun clearLiveMetrics(piHoleSelector: PiHoleTargetSelector? = state.value.piHoleSelector) {
         mutableState.update {
             it.copy(
                 cpu = CpuState(), ram = RamState(), disk = DiskState(), network = NetworkState(), docker = DockerState(),
                 piHole = PiHoleState(),
+                piHoleSelector = piHoleSelector,
+                piHoleConfigured = piHoleSelector != null,
                 credentialsRevision = it.credentialsRevision + 1,
                 containerNavigationScope = UUID.randomUUID(),
             )

@@ -55,6 +55,35 @@ class MonitorViewModelTest {
     }
 
     @Test
+    fun piHoleSelectorSettingsAreValidatedAtomicallyAndCanBeCleared() = withMonitor {
+        model.saveSettings(
+            store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+            piHoleJob = "fixture_pihole", piHoleInstance = "fixture:9100",
+        )
+        awaitSettings()
+        assertEquals(PiHoleTargetSelector("fixture_pihole", "fixture:9100"), model.state.value.piHoleSelector)
+        assertTrue(model.state.value.piHoleConfigured)
+        val revision = model.state.value.credentialsRevision
+
+        model.saveSettings(
+            store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+            piHoleJob = "fixture_pihole", piHoleInstance = "",
+        )
+        assertEquals("Enter both Pi-hole Prometheus selectors, or clear both to disable monitoring.", model.state.value.message)
+        assertEquals(PiHoleTargetSelector("fixture_pihole", "fixture:9100"), store.settings.piHoleSelector)
+
+        model.saveSettings(
+            store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+            piHoleJob = "", piHoleInstance = "",
+        )
+        awaitSettings()
+        assertNull(model.state.value.piHoleSelector)
+        assertFalse(model.state.value.piHoleConfigured)
+        assertTrue(model.state.value.credentialsRevision > revision)
+        assertEquals(PiHoleState(), model.state.value.piHole)
+    }
+
+    @Test
     fun injectedPiHoleSelectorAddsOneBoundedRequestAndPublishesFreshData() =
         withMonitor(piHoleSelector = PiHoleTargetSelector("fixture_pihole", "fixture:9100")) {
             enqueueRefresh()
@@ -704,9 +733,22 @@ class MonitorViewModelTest {
             settings = settings.copy(hasClientCertificate = alias != null)
         }
         override suspend fun tokenFor(url: String) = token.takeIf { url == settings.baseUrl }
-        override suspend fun save(url: String, refresh: RefreshInterval, replacement: String?, remove: Boolean) {
+        override suspend fun save(
+            url: String,
+            refresh: RefreshInterval,
+            replacement: String?,
+            remove: Boolean,
+            piHoleJob: String?,
+            piHoleInstance: String?,
+        ) {
             token = replacement ?: token.takeUnless { url != settings.baseUrl || remove }
-            settings = Settings(baseUrl = url, refresh = refresh, hasToken = token != null)
+            settings = Settings(
+                baseUrl = url,
+                refresh = refresh,
+                hasToken = token != null,
+                piHoleJob = piHoleJob.orEmpty(),
+                piHoleInstance = piHoleInstance.orEmpty(),
+            )
         }
     }
 
