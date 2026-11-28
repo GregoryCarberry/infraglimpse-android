@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -472,6 +473,11 @@ internal fun AboutSection() {
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        Image(
+            painter = painterResource(R.drawable.infraglimpse_brand_logo),
+            contentDescription = null,
+            modifier = Modifier.fillMaxWidth().heightIn(max = 96.dp),
+        )
         Text(stringResource(R.string.about_title), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(R.string.app_name), style = MaterialTheme.typography.bodyLarge)
         Text(stringResource(R.string.about_version, versionName), style = MaterialTheme.typography.bodyMedium)

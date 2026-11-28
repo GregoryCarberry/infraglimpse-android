@@ -5,6 +5,7 @@ All notable changes to InfraGlimpse are documented here.
 ## Unreleased
 
 - Configurable private Node Exporter job and instance selection for CPU, RAM, root-disk, network and Docker monitoring. Upgraded installations must save the pair in Settings before those panels can query data.
+- Add the detailed InfraGlimpse logo to the README and About section, and integrate the supplied adaptive, round and themed launcher assets.
 
 ## [0.9.0] - Unreleased
 

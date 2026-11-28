@@ -2,6 +2,8 @@
 
 A native Android companion for a personal home-lab Grafana OSS instance and portfolio demonstration. InfraGlimpse version 0.9.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic, Docker containers and optional Pi-hole operational readings, with dedicated detail screens and historical charts. It is designed for this monitoring setup rather than as a general-purpose Grafana client. The application ID remains `dev.yogamonitor` for upgrade and stored-settings continuity. The source repository is [GregoryCarberry/infraglimpse-android](https://github.com/GregoryCarberry/infraglimpse-android).
 
+<img src="docs/infraglimpse-logo.png" alt="InfraGlimpse logo" width="420">
+
 Choose a history range from 15 minutes to 24 hours. The default automatic refresh interval is 15 seconds. Settings preserves the saved interval and offers a **Manual** option. The dashboard refreshes on entry, resume and range changes. While the dashboard is visible and the activity is resumed, a monotonic clock schedules automatic refreshes from the previous start time. Slow requests skip elapsed slots, so the interval is a target. Tapping **Refresh** while idle starts a refresh and resets the automatic schedule. Taps during an active refresh are absorbed by that refresh.
 
 ## Build and test
