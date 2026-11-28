@@ -65,6 +65,99 @@ class MonitorViewModelTest {
         }
 
     @Test
+    fun invalidNodeExporterUpdatePreservesAcceptedPairAndLiveState() = withMonitor {
+        enqueueRefresh()
+        refresh()
+        val before = model.state.value
+        val revision = before.credentialsRevision
+
+        model.saveSettings(
+            store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+            nodeExporterJob = "target_b", nodeExporterInstance = "",
+        )
+
+        assertEquals(
+            "Enter both Node Exporter selectors, or clear both to disable dashboard monitoring.",
+            model.state.value.message,
+        )
+        assertEquals(PiHoleTargetSelector("node_exporter", "fixture:9100"), store.settings.nodeExporterSelector)
+        assertEquals(before.cpu.latest, model.state.value.cpu.latest)
+        assertEquals(revision, model.state.value.credentialsRevision)
+
+        model.saveSettings(
+            store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+            nodeExporterJob = "target\"", nodeExporterInstance = "fixture-b:9100",
+        )
+        assertEquals(
+            "Enter valid Node Exporter selectors, or clear both to disable dashboard monitoring.",
+            model.state.value.message,
+        )
+        assertEquals(PiHoleTargetSelector("node_exporter", "fixture:9100"), store.settings.nodeExporterSelector)
+        assertEquals(revision, model.state.value.credentialsRevision)
+    }
+
+    @Test
+    fun selectorChangeInvalidatesLateOldTargetAndLoadsNewTargetWhilePiholeRemainsIndependent() =
+        withMonitor(piHoleSelector = PiHoleTargetSelector("fixture_pihole", "fixture:9100")) {
+            server.enqueue(dashboard(17).setBodyDelay(300, TimeUnit.MILLISECONDS))
+            val refreshJob = scope.launch { refresh() }
+            awaitRequest()
+
+            model.saveSettings(
+                store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+                nodeExporterJob = "target_b", nodeExporterInstance = "fixture-b:9100",
+                piHoleJob = "fixture_pihole", piHoleInstance = "fixture:9100",
+            )
+            awaitSettings()
+            refreshJob.join()
+            assertEquals(PiHoleTargetSelector("target_b", "fixture-b:9100"), model.state.value.nodeExporterSelector)
+            assertNull(model.state.value.cpu.latest)
+            assertNull(model.state.value.docker.view(now))
+            assertEquals(PiHoleTargetSelector("fixture_pihole", "fixture:9100"), model.state.value.piHoleSelector)
+
+            enqueueRefresh()
+            server.enqueue(piHoleResponse())
+            refresh()
+            assertEquals(17.0, model.state.value.cpu.latest?.value)
+            assertEquals(12.0, model.state.value.piHole.current?.queriesToday?.value)
+        }
+
+    @Test
+    fun clearingNodeExporterSelectorInvalidatesPanelsButLeavesPiholeConfigured() =
+        withMonitor(piHoleSelector = PiHoleTargetSelector("fixture_pihole", "fixture:9100")) {
+            enqueueRefresh()
+            server.enqueue(piHoleResponse())
+            refresh()
+            model.saveSettings(
+                store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+                nodeExporterJob = "", nodeExporterInstance = "",
+                piHoleJob = "fixture_pihole", piHoleInstance = "fixture:9100",
+            )
+            awaitSettings()
+            assertNull(model.state.value.nodeExporterSelector)
+            assertEquals(PiHoleTargetSelector("fixture_pihole", "fixture:9100"), model.state.value.piHoleSelector)
+            assertNull(model.state.value.cpu.latest)
+            assertNull(model.state.value.docker.view(now))
+        }
+
+    @Test
+    fun clearingNodeExporterSelectorBlocksLateInFlightResponse() = withMonitor {
+        server.enqueue(dashboard(17).setBodyDelay(300, TimeUnit.MILLISECONDS))
+        val refreshJob = scope.launch { refresh() }
+        awaitRequest()
+
+        model.saveSettings(
+            store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+            nodeExporterJob = "", nodeExporterInstance = "",
+        )
+        awaitSettings()
+        refreshJob.join()
+        assertNull(model.state.value.nodeExporterSelector)
+        assertNull(model.state.value.cpu.latest)
+        assertNull(model.state.value.docker.view(now))
+    }
+
+    @Test
     fun piHoleSelectorSettingsAreValidatedAtomicallyAndCanBeCleared() = withMonitor {
         model.saveSettings(
             store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
@@ -634,7 +727,8 @@ class MonitorViewModelTest {
         )
 
         private val runningId = "a".repeat(64)
-        private val nodeLabels = mapOf("job" to "node_exporter", "instance" to "fixture:9100")
+        private val nodeLabels: Map<String, String>
+            get() = mapOf("job" to store.settings.nodeExporterJob, "instance" to store.settings.nodeExporterInstance)
         private val exporter = mapOf("job" to "cadvisor_docker", "instance" to "cadvisor:8080")
         private val docker = exporter + ("id" to "/system.slice/docker-$runningId.scope")
 
