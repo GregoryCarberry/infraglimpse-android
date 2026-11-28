@@ -1,6 +1,6 @@
 # InfraGlimpse Android
 
-A native Android companion for a self-hosted Grafana OSS instance. InfraGlimpse version 0.8.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic and Docker containers, with dedicated detail screens and historical charts. The application ID remains `dev.yogamonitor` for upgrade and stored-settings continuity.
+A native Android companion for a self-hosted Grafana OSS instance. InfraGlimpse version 0.9.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic, Docker containers and optional Pi-hole operational readings, with dedicated detail screens and historical charts. The application ID remains `dev.yogamonitor` for upgrade and stored-settings continuity.
 
 Choose a history range from 15 minutes to 24 hours. The default automatic refresh interval is 15 seconds. Settings preserves the saved interval and offers a **Manual** option. The dashboard refreshes on entry, resume and range changes. While the dashboard is visible and the activity is resumed, a monotonic clock schedules automatic refreshes from the previous start time. Slow requests skip elapsed slots, so the interval is a target. Tapping **Refresh** while idle starts a refresh and resets the automatic schedule. Taps during an active refresh are absorbed by that refresh.
 
@@ -77,6 +77,14 @@ The app requests inventory and exporter status first, then resources for selecte
 Inventory is stale at 180 seconds after the source's last successful inventory update. Resource readings are stale at 90 seconds after their source samples, and cAdvisor availability is unverified once its source sample reaches 90 seconds. The card updates these labels while the dashboard is resumed and identifies unverified source timestamps. Missing readings use an em dash. Empty, unavailable and incomplete inventories have distinct labels.
 
 The dashboard keeps the last successful Docker snapshot in one place. On failure or timeout, it labels retained observations as previous data when available. If only one resource query fails, the other can still show current readings. The two Docker requests share an 11-second budget, and the other panels update independently of Docker errors. The shared refresh sequence stays serialized.
+
+## Optional Pi-hole monitoring
+
+Pi-hole monitoring is disabled until both a Prometheus job and instance selector are configured. Obtain the exact values from your own authorised Grafana or Prometheus interface, then enter them together in Settings under **Pi-hole monitoring**. The application validates the pair and saves it atomically; clearing both fields disables the feature. For example, tests may use synthetic values such as `fixture_pihole` and `fixture:9100`—do not copy those into a real installation.
+
+Selectors are stored in app-private settings and must not be committed to Git or included in support reports. Existing Grafana Viewer authentication and optional mTLS continue to protect the requests. No Pi-hole query is sent while the pair is missing or invalid.
+
+The card reports Pi-hole's exporter-reported enabled state, daily DNS queries, daily blocking percentage and exporter scrape availability separately. A successful exporter scrape does not prove that Pi-hole is resolving DNS or that client DNS is working. Source timestamps are used for freshness; the initial maximum source age is 45 seconds, designed around a verified 15-second scrape interval. Stale and retained previous readings are labelled explicitly. This feature provides no notifications or alerting, per-client DNS activity or upstream details.
 
 
 ## Dashboard and navigation

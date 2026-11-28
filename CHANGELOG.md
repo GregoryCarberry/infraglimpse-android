@@ -4,6 +4,17 @@ All notable changes to InfraGlimpse are documented here.
 
 ## Unreleased
 
+## [0.9.0] - Unreleased
+
+### Added
+- Optional Pi-hole operational monitoring for enabled/disabled state, daily DNS queries and daily blocking percentage.
+- Separate exporter scrape availability, source-timestamp freshness, stale-data handling and retained-previous-data indicators.
+- Private job and instance selector configuration, validated and saved together in app-private settings.
+
+### Known limitations
+- Pi-hole exporter metrics do not verify successful DNS resolution, and scrape availability does not prove end-to-end service health.
+- Monitoring is disabled until a valid selector pair is configured. There are no notifications or alerting, per-client DNS activity, or upstream details.
+
 ## [0.8.0]
 
 ### Changed
