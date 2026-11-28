@@ -11,6 +11,10 @@ import dev.yogamonitor.data.DockerSnapshotView
 import dev.yogamonitor.data.ETHERNET_LABELS
 import dev.yogamonitor.data.GrafanaClient
 import dev.yogamonitor.data.MonitorSettingsStore
+import dev.yogamonitor.data.PiHoleTargetSelector
+import dev.yogamonitor.data.PiHoleState
+import dev.yogamonitor.data.PiHoleMetricStatus
+import dev.yogamonitor.data.ConnectionResult
 import dev.yogamonitor.data.ROOT_FILESYSTEM_LABELS
 import dev.yogamonitor.data.RefreshInterval
 import dev.yogamonitor.data.Settings
@@ -42,6 +46,101 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MonitorViewModelTest {
+    @Test
+    fun noPiHoleSelectorLeavesFeatureUnconfiguredAndMakesNoRequest() = withMonitor {
+        enqueueRefresh()
+        refresh()
+        assertEquals(PiHoleState(), model.state.value.piHole)
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun piHoleSelectorSettingsAreValidatedAtomicallyAndCanBeCleared() = withMonitor {
+        model.saveSettings(
+            store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+            piHoleJob = "fixture_pihole", piHoleInstance = "fixture:9100",
+        )
+        awaitSettings()
+        assertEquals(PiHoleTargetSelector("fixture_pihole", "fixture:9100"), model.state.value.piHoleSelector)
+        assertTrue(model.state.value.piHoleConfigured)
+        val revision = model.state.value.credentialsRevision
+
+        model.saveSettings(
+            store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+            piHoleJob = "fixture_pihole", piHoleInstance = "",
+        )
+        assertEquals("Enter both Pi-hole Prometheus selectors, or clear both to disable monitoring.", model.state.value.message)
+        assertEquals(PiHoleTargetSelector("fixture_pihole", "fixture:9100"), store.settings.piHoleSelector)
+
+        model.saveSettings(
+            store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
+            piHoleJob = "", piHoleInstance = "",
+        )
+        awaitSettings()
+        assertNull(model.state.value.piHoleSelector)
+        assertFalse(model.state.value.piHoleConfigured)
+        assertTrue(model.state.value.credentialsRevision > revision)
+        assertEquals(PiHoleState(), model.state.value.piHole)
+    }
+
+    @Test
+    fun injectedPiHoleSelectorAddsOneBoundedRequestAndPublishesFreshData() =
+        withMonitor(piHoleSelector = PiHoleTargetSelector("fixture_pihole", "fixture:9100")) {
+            enqueueRefresh()
+            server.enqueue(piHoleResponse())
+            refresh()
+            val piHole = model.state.value.piHole
+            assertEquals(true, piHole.current?.enabled?.value)
+            assertEquals(12.0, piHole.current?.queriesToday?.value)
+            assertEquals(81.5, piHole.current?.adsPercentageToday?.value)
+            assertEquals(PiHoleMetricStatus.CURRENT, piHole.current?.queriesToday?.status)
+            val piholeRequest = (1..4).map { awaitRequest() }.last()
+            assertTrue(piholeRequest.body.readUtf8().contains("PH_STATUS"))
+        }
+
+    @Test
+    fun PiHoleFailureRetainsOnlyExplicitPreviousDataAndLeavesOtherPanelsValid() =
+        withMonitor(piHoleSelector = PiHoleTargetSelector("fixture_pihole", "fixture:9100")) {
+            enqueueRefresh()
+            server.enqueue(piHoleResponse())
+            refresh()
+            now = now.plusSeconds(15)
+            server.enqueue(dashboard(43))
+            server.enqueue(inventory())
+            server.enqueue(resources(43))
+            server.enqueue(MockResponse().setResponseCode(503))
+            refresh()
+            assertEquals(43.0, model.state.value.cpu.latest?.value)
+            assertEquals(null, model.state.value.piHole.current)
+            assertTrue(model.state.value.piHole.previous != null)
+            assertEquals(ConnectionResult.QUERY_ERROR, model.state.value.piHole.error)
+        }
+
+    @Test
+    fun cancellationDuringPiHoleRefreshClearsPiHoleLoading() =
+        withMonitor(piHoleSelector = PiHoleTargetSelector("fixture_pihole", "fixture:9100")) {
+            enqueueRefresh()
+            server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+            val canceled = scope.launch { refresh() }
+            repeat(4) { awaitRequest() }
+            assertTrue(model.state.value.piHole.loading)
+            canceled.cancelAndJoin()
+            assertFalse(model.state.value.piHole.loading)
+        }
+
+    @Test
+    fun credentialRevisionChangeDiscardsInFlightPiHoleResult() =
+        withMonitor(piHoleSelector = PiHoleTargetSelector("fixture_pihole", "fixture:9100")) {
+            enqueueRefresh()
+            server.enqueue(piHoleResponse().setBodyDelay(300, TimeUnit.MILLISECONDS))
+            val refreshJob = scope.launch { refresh() }
+            repeat(4) { awaitRequest() }
+            model.saveSettings("", RefreshInterval.FIFTEEN_SECONDS, "", false)
+            withTimeout(3_000) { model.state.first { it.credentialsRevision > 0 } }
+            refreshJob.join()
+            assertEquals(PiHoleState(), model.state.value.piHole)
+        }
+
     @Test
     fun exposesInitialLoadingCurrentMetricsAndSubsequentDockerRefresh() = withMonitor {
         assertNull(model.state.value.docker.inventoryStatus(now))
@@ -491,7 +590,11 @@ class MonitorViewModelTest {
         assertEquals(37.0, dockerView().containers.last().cpuPercentOfCore.currentValue)
     }
 
-    private fun withMonitor(dockerBudgetMillis: Long = DOCKER_REFRESH_BUDGET_MILLIS, test: suspend Fixture.() -> Unit) {
+    private fun withMonitor(
+        dockerBudgetMillis: Long = DOCKER_REFRESH_BUDGET_MILLIS,
+        piHoleSelector: PiHoleTargetSelector? = null,
+        test: suspend Fixture.() -> Unit,
+    ) {
         val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
         val serverTls = HandshakeCertificates.Builder().heldCertificate(certificate).build()
         val clientTls = HandshakeCertificates.Builder().addTrustedCertificate(certificate.certificate).build()
@@ -502,17 +605,21 @@ class MonitorViewModelTest {
             server.useHttps(serverTls.sslSocketFactory(), false)
             server.start()
             val identity = ClientIdentity(certificate.keyPair.private, arrayOf(certificate.certificate))
-            runBlocking { Fixture(server, client, this, identity, dockerBudgetMillis).test() }
+            runBlocking { Fixture(server, client, this, identity, dockerBudgetMillis, piHoleSelector).test() }
         }
     }
 
     private class Fixture(
         val server: MockWebServer, client: GrafanaClient, val scope: CoroutineScope, identity: ClientIdentity,
         dockerBudgetMillis: Long,
+        piHoleSelector: PiHoleTargetSelector?,
     ) {
         var now: Instant = Instant.parse("2026-01-02T12:00:00Z")
         val store = TestSettingsStore(server.url("/").toString())
-        val model = MonitorViewModel(store, client, { identity }, { now }, scope, dockerRefreshBudgetMillis = dockerBudgetMillis)
+        val model = MonitorViewModel(
+            store, client, { identity }, { now }, scope,
+            dockerRefreshBudgetMillis = dockerBudgetMillis, piHoleSelector = piHoleSelector,
+        )
 
         private val runningId = "a".repeat(64)
         private val nodeLabels = mapOf("job" to "node_exporter", "instance" to "10.10.10.10:9100")
@@ -533,6 +640,20 @@ class MonitorViewModelTest {
             server.enqueue(dashboard(17))
             server.enqueue(inventory())
             server.enqueue(resources(cpu, memory))
+        }
+
+        fun piHoleResponse(status: Int = 1, queries: Int = 12, percentage: Double = 81.5): MockResponse {
+            val labels = mapOf("job" to "fixture_pihole", "instance" to "fixture:9100")
+            return response(
+                "PH_STATUS" to result(frame(status, labels)),
+                "PH_STATUS_TIME" to result(frame(now.epochSecond, labels)),
+                "PH_QUERIES_TODAY" to result(frame(queries, labels)),
+                "PH_QUERIES_TODAY_TIME" to result(frame(now.epochSecond, labels)),
+                "PH_ADS_PERCENTAGE" to result(frame(percentage, labels)),
+                "PH_ADS_PERCENTAGE_TIME" to result(frame(now.epochSecond, labels)),
+                "PH_EXPORTER_UP" to result(frame(1, labels)),
+                "PH_EXPORTER_UP_TIME" to result(frame(now.epochSecond, labels)),
+            )
         }
 
         fun assertDashboard(cpu: Double) {
@@ -612,9 +733,22 @@ class MonitorViewModelTest {
             settings = settings.copy(hasClientCertificate = alias != null)
         }
         override suspend fun tokenFor(url: String) = token.takeIf { url == settings.baseUrl }
-        override suspend fun save(url: String, refresh: RefreshInterval, replacement: String?, remove: Boolean) {
+        override suspend fun save(
+            url: String,
+            refresh: RefreshInterval,
+            replacement: String?,
+            remove: Boolean,
+            piHoleJob: String?,
+            piHoleInstance: String?,
+        ) {
             token = replacement ?: token.takeUnless { url != settings.baseUrl || remove }
-            settings = Settings(baseUrl = url, refresh = refresh, hasToken = token != null)
+            settings = Settings(
+                baseUrl = url,
+                refresh = refresh,
+                hasToken = token != null,
+                piHoleJob = piHoleJob.orEmpty(),
+                piHoleInstance = piHoleInstance.orEmpty(),
+            )
         }
     }
 

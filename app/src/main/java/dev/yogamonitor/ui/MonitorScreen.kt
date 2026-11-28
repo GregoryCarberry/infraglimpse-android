@@ -199,6 +199,7 @@ internal fun MonitorScreen(model: MonitorViewModel, selectClientCertificate: () 
                 is MonitorDestination.Settings -> SettingsScreen(state, model, selectClientCertificate, modifier)
                 MonitorDestination.Dashboard -> Dashboard(
                     state,
+                    piHoleFreshness = model.piHoleFreshness,
                     onOpenCpu = { navigate(MonitorDestination.CpuDetails) },
                     onOpenRam = { navigate(MonitorDestination.RamDetails) },
                     onOpenDisk = { navigate(MonitorDestination.DiskDetails) },
@@ -256,6 +257,7 @@ private fun MonitorToolbarAction(
 @Composable
 private fun Dashboard(
     state: MonitorState,
+    piHoleFreshness: Duration,
     onOpenCpu: () -> Unit,
     onOpenRam: () -> Unit,
     onOpenDisk: () -> Unit,
@@ -275,7 +277,15 @@ private fun Dashboard(
         item(key = "Disk") { DiskSummaryCard(state.disk, onOpenDisk) }
         item(key = "Network") { NetworkSummaryCard(state.network, onOpenNetwork) }
         item(key = "Docker") { DockerSummaryCard(state.docker, onOpenDocker) }
+        if (state.piHoleConfigured) item(key = "Pi-hole") {
+            PiHoleDashboardSection(state, piHoleFreshness)
+        }
     }
+}
+
+@Composable
+internal fun PiHoleDashboardSection(state: MonitorState, freshness: Duration) {
+    if (state.piHoleConfigured) PiHoleSummaryCard(state.piHole, freshness)
 }
 
 @Composable
@@ -312,6 +322,8 @@ private fun SettingsScreen(
     var token by remember { mutableStateOf("") }
     var remove by remember(state.settings.hasToken) { mutableStateOf(false) }
     var refresh by remember(state.settings.refresh) { mutableStateOf(state.settings.refresh) }
+    var piHoleJob by remember(state.settings.piHoleJob) { mutableStateOf(state.settings.piHoleJob) }
+    var piHoleInstance by remember(state.settings.piHoleInstance) { mutableStateOf(state.settings.piHoleInstance) }
 
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(16.dp),
@@ -381,9 +393,27 @@ private fun SettingsScreen(
                 )
             }
         }
+        Text("Pi-hole monitoring", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = piHoleJob,
+            onValueChange = { piHoleJob = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Prometheus job") },
+            supportingText = { Text("Enter both selectors to enable Pi-hole monitoring, or clear both to disable it.") },
+            enabled = !state.busy,
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = piHoleInstance,
+            onValueChange = { piHoleInstance = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Prometheus instance") },
+            enabled = !state.busy,
+            singleLine = true,
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = { model.saveSettings(url, refresh, token, remove) },
+                onClick = { model.saveSettings(url, refresh, token, remove, piHoleJob, piHoleInstance) },
                 enabled = !state.busy,
             ) { Text("Save settings") }
             OutlinedButton(
@@ -401,6 +431,8 @@ private fun SettingsScreen(
             url = state.settings.baseUrl
             token = ""
             remove = false
+            piHoleJob = state.settings.piHoleJob
+            piHoleInstance = state.settings.piHoleInstance
         }
     }
 }

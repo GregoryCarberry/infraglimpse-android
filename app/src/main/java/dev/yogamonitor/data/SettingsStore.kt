@@ -25,11 +25,24 @@ internal data class Settings(
     val refresh: RefreshInterval = RefreshInterval.FIFTEEN_SECONDS,
     val hasToken: Boolean = false,
     val hasClientCertificate: Boolean = false,
-)
+    val piHoleJob: String = "",
+    val piHoleInstance: String = "",
+) {
+    val piHoleSelector: PiHoleTargetSelector?
+        get() = if (piHoleJob.isBlank() || piHoleInstance.isBlank()) null else
+            runCatching { PiHoleTargetSelector(piHoleJob, piHoleInstance) }.getOrNull()
+}
 
 internal interface MonitorSettingsStore {
     fun read(): Settings
-    suspend fun save(url: String, refresh: RefreshInterval, replacement: String?, remove: Boolean)
+    suspend fun save(
+        url: String,
+        refresh: RefreshInterval,
+        replacement: String?,
+        remove: Boolean,
+        piHoleJob: String?,
+        piHoleInstance: String?,
+    )
     fun certificateAliasFor(url: String): String?
     suspend fun saveCertificateAlias(url: String, alias: String?)
     suspend fun tokenFor(url: String): String?
@@ -44,11 +57,22 @@ internal class SettingsStore(context: Context) : MonitorSettingsStore {
             ?: RefreshInterval.FIFTEEN_SECONDS,
         hasToken = prefs.contains("token"),
         hasClientCertificate = prefs.contains("client_certificate_alias"),
+        piHoleJob = prefs.getString("pihole_job", "").orEmpty(),
+        piHoleInstance = prefs.getString("pihole_instance", "").orEmpty(),
     )
 
-    override suspend fun save(url: String, refresh: RefreshInterval, replacement: String?, remove: Boolean) =
+    override suspend fun save(
+        url: String,
+        refresh: RefreshInterval,
+        replacement: String?,
+        remove: Boolean,
+        piHoleJob: String?,
+        piHoleInstance: String?,
+    ) =
         withContext(Dispatchers.IO) {
             val edit = prefs.edit().putString("base_url", url).putString("refresh", refresh.name)
+                .putString("pihole_job", piHoleJob.orEmpty())
+                .putString("pihole_instance", piHoleInstance.orEmpty())
             val urlChanged = read().baseUrl != url
             when {
                 replacement != null -> edit.putString("token", encrypt(url, replacement))

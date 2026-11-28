@@ -82,6 +82,22 @@ internal class GrafanaClient(
         else GrafanaDashboardResult.Failure(ConnectionResult.QUERY_ERROR)
     }
 
+    suspend fun queryPiHole(
+        baseUrl: HttpUrl, token: String, identity: ClientIdentity?, query: GrafanaPiHoleQuery,
+    ): GrafanaPiHoleResult = execute(
+        baseUrl, token, identity, "api/ds/query", query.body(), maxBytes = 65_536,
+        onFailure = { GrafanaPiHoleResult.Failure(it) },
+    ) { status, body ->
+        val result = parseGrafanaPiHoleResponse(body, query)
+        if (status == 200 || (status == 207 || status == 400) &&
+            result is GrafanaPiHoleResult.Data && result.snapshot.hasUsableMetric()
+        ) {
+            result
+        } else {
+            GrafanaPiHoleResult.Failure(ConnectionResult.QUERY_ERROR)
+        }
+    }
+
     suspend fun queryDocker(
         baseUrl: HttpUrl,
         token: String,
