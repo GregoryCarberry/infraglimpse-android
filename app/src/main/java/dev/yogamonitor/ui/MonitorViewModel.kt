@@ -13,6 +13,10 @@ import dev.yogamonitor.data.MetricGroup
 import dev.yogamonitor.data.GrafanaQueryPart
 import dev.yogamonitor.data.GrafanaDashboardResult
 import dev.yogamonitor.data.MetricReading
+import dev.yogamonitor.data.PiHoleState
+import dev.yogamonitor.data.PiHoleTargetSelector
+import dev.yogamonitor.data.GrafanaPiHoleQuery
+import dev.yogamonitor.data.GrafanaPiHoleResult
 import dev.yogamonitor.data.RamData
 import dev.yogamonitor.data.GrafanaClient
 import dev.yogamonitor.data.GrafanaDashboardQuery
@@ -157,6 +161,7 @@ internal data class MonitorState(
     val disk: DiskState = DiskState(),
     val network: NetworkState = NetworkState(),
     val docker: DockerState = DockerState(),
+    val piHole: PiHoleState = PiHoleState(),
     val credentialsRevision: Int = 0,
     // Save routes across rotation without reusing selections in a new ViewModel or credential context.
     val containerNavigationScope: UUID = UUID.randomUUID(),
@@ -165,6 +170,7 @@ internal data class MonitorState(
 )
 
 internal const val DOCKER_REFRESH_BUDGET_MILLIS = 11_000L
+internal const val PIHOLE_REFRESH_BUDGET_MILLIS = 3_000L
 
 internal class MonitorViewModel(
     private val store: MonitorSettingsStore,
@@ -173,6 +179,9 @@ internal class MonitorViewModel(
     private val now: () -> Instant,
     scope: CoroutineScope,
     private val dockerRefreshBudgetMillis: Long = DOCKER_REFRESH_BUDGET_MILLIS,
+    private val piHoleSelector: PiHoleTargetSelector? = null,
+    private val piHoleFreshness: Duration = Duration.ofSeconds(45),
+    private val piHoleRefreshBudgetMillis: Long = PIHOLE_REFRESH_BUDGET_MILLIS,
 ) : ViewModel(scope) {
     constructor(application: Application) : this(
         SettingsStore(application),
@@ -207,11 +216,13 @@ internal class MonitorViewModel(
         val previousDisk = startingState.disk
         val previousNetwork = startingState.network
         val previousDocker = startingState.docker
+        val previousPiHole = startingState.piHole
         mutableState.update {
             it.copy(
                 cpu = previousCpu.copy(loading = true),
                 ram = previousRam.copy(loading = true), disk = previousDisk.copy(loading = true),
                 network = previousNetwork.copy(loading = true), docker = previousDocker.copy(loading = true),
+                piHole = if (piHoleSelector == null) previousPiHole else previousPiHole.copy(loading = true),
             )
         }
         data class LivePanels(val cpu: CpuState, val ram: RamState, val disk: DiskState, val network: NetworkState)
@@ -233,6 +244,12 @@ internal class MonitorViewModel(
         fun applyDocker(docker: DockerState) {
             mutableState.update {
                 if (it.credentialsRevision != revision) it else it.copy(docker = docker)
+            }
+        }
+
+        fun applyPiHole(piHole: PiHoleState) {
+            mutableState.update {
+                if (it.credentialsRevision != revision) it else it.copy(piHole = piHole)
             }
         }
 
@@ -327,12 +344,25 @@ internal class MonitorViewModel(
             }
             currentCoroutineContext().ensureActive()
             applyDocker(docker)
+            if (piHoleSelector != null) {
+                val piHole = withTimeoutOrNull(piHoleRefreshBudgetMillis) {
+                    grafana.queryPiHole(
+                        saved.url, saved.token, saved.identity,
+                        GrafanaPiHoleQuery(now(), piHoleSelector, piHoleFreshness),
+                    )
+                }?.let { previousPiHole.updated(it).copy(loading = false) }
+                    ?: previousPiHole.updated(GrafanaPiHoleResult.Failure(ConnectionResult.NETWORK_ERROR))
+                        .copy(loading = false)
+                currentCoroutineContext().ensureActive()
+                applyPiHole(piHole)
+            }
         } finally {
             mutableState.update {
                 if (it.credentialsRevision != revision) it else it.copy(
                     cpu = it.cpu.copy(loading = false), ram = it.ram.copy(loading = false),
                     disk = it.disk.copy(loading = false), network = it.network.copy(loading = false),
                     docker = it.docker.copy(loading = false),
+                    piHole = it.piHole.copy(loading = false),
                 )
             }
         }
@@ -454,6 +484,7 @@ internal class MonitorViewModel(
         mutableState.update {
             it.copy(
                 cpu = CpuState(), ram = RamState(), disk = DiskState(), network = NetworkState(), docker = DockerState(),
+                piHole = PiHoleState(),
                 credentialsRevision = it.credentialsRevision + 1,
                 containerNavigationScope = UUID.randomUUID(),
             )

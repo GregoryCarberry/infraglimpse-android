@@ -40,7 +40,12 @@ internal data class PiHoleState(
     val current: PiHoleSnapshot? = null,
     val previous: PiHoleSnapshot? = null,
     val error: ConnectionResult? = null,
+    val loading: Boolean = false,
 ) {
+    internal fun currentAt(now: Instant, maxAge: Duration): PiHoleSnapshot? = current?.at(now, maxAge)
+
+    internal fun previousAt(now: Instant, maxAge: Duration): PiHoleSnapshot? = previous?.at(now, maxAge)
+
     fun updated(result: GrafanaPiHoleResult): PiHoleState = when (result) {
         is GrafanaPiHoleResult.Data -> copy(
             current = result.snapshot,
