@@ -324,6 +324,8 @@ private fun SettingsScreen(
     var refresh by remember(state.settings.refresh) { mutableStateOf(state.settings.refresh) }
     var piHoleJob by remember(state.settings.piHoleJob) { mutableStateOf(state.settings.piHoleJob) }
     var piHoleInstance by remember(state.settings.piHoleInstance) { mutableStateOf(state.settings.piHoleInstance) }
+    var nodeExporterJob by remember(state.settings.nodeExporterJob) { mutableStateOf(state.settings.nodeExporterJob) }
+    var nodeExporterInstance by remember(state.settings.nodeExporterInstance) { mutableStateOf(state.settings.nodeExporterInstance) }
 
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()).padding(16.dp),
@@ -393,6 +395,24 @@ private fun SettingsScreen(
                 )
             }
         }
+        Text("Node Exporter monitoring", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = nodeExporterJob,
+            onValueChange = { nodeExporterJob = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Prometheus job") },
+            supportingText = { Text("Enter both selectors to load CPU, RAM, disk, network and Docker data.") },
+            enabled = !state.busy,
+            singleLine = true,
+        )
+        OutlinedTextField(
+            value = nodeExporterInstance,
+            onValueChange = { nodeExporterInstance = it },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("Prometheus instance") },
+            enabled = !state.busy,
+            singleLine = true,
+        )
         Text("Pi-hole monitoring", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
             value = piHoleJob,
@@ -413,7 +433,9 @@ private fun SettingsScreen(
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(
-                onClick = { model.saveSettings(url, refresh, token, remove, piHoleJob, piHoleInstance) },
+                onClick = {
+                    model.saveSettings(url, refresh, token, remove, nodeExporterJob, nodeExporterInstance, piHoleJob, piHoleInstance)
+                },
                 enabled = !state.busy,
             ) { Text("Save settings") }
             OutlinedButton(
@@ -433,6 +455,8 @@ private fun SettingsScreen(
             remove = false
             piHoleJob = state.settings.piHoleJob
             piHoleInstance = state.settings.piHoleInstance
+            nodeExporterJob = state.settings.nodeExporterJob
+            nodeExporterInstance = state.settings.nodeExporterInstance
         }
     }
 }

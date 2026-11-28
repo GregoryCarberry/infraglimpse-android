@@ -3,53 +3,53 @@ evaluation_interval: 15s
 tests:
   - interval: 15s
     input_series:
-      - series: "node_cpu_seconds_total{job=\"node_exporter\",instance=\"10.10.10.10:9100\",mode=\"idle\",cpu=\"0\"}"
+      - series: "node_cpu_seconds_total{job=\"node_exporter\",instance=\"fixture:9100\",mode=\"idle\",cpu=\"0\"}"
         values: "100.0 114.0 128.0 142.0 156.0 170.0 184.0 198.0 212.0 226.0 240.0 254.0 268.0 282.0 296.0 310.0 324.0 338.0 352.0 366.0 372.9 386.9"
     promql_expr_test:
       - expr: >-
-          round(100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))), 0.01)
+          round(100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[1m]))), 0.01)
         eval_time: 5m
         exp_samples:
           - labels: '{}'
             value: 54
       - expr: >-
-          round(100 * (1 - avg(rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m]))), 0.01)
+          round(100 * (1 - avg(rate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[5m]))), 0.01)
         eval_time: 5m1s
         exp_samples:
           - labels: '{}'
             value: 9.16
       - expr: >-
-          round(100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))), 0.01)
+          round(100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[1m]))), 0.01)
         eval_time: 5m15s
         exp_samples:
           - labels: '{}'
             value: 6.67
       - expr: >-
-          round(max_over_time((100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))))[1m:15s]), 0.01)
+          round(max_over_time((100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[1m]))))[1m:15s]), 0.01)
         eval_time: 5m30s
         exp_samples:
           - labels: '{}'
             value: 54
       - expr: >-
-          round(max_over_time((100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))))[5m:15s]), 0.01)
+          round(max_over_time((100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[1m]))))[5m:15s]), 0.01)
         eval_time: 7m
         exp_samples:
           - labels: '{}'
             value: 54
       - expr: &latest_source >-
-          min(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])) and
-          (count(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])) == count(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])))
+          min(timestamp(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}) and irate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[1m])) and
+          (count(timestamp(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}) and irate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[1m])) == count(irate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[1m])))
         eval_time: 5m7s
         exp_samples:
           - labels: '{}'
             value: 300
       - expr: >-
-          100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])))
+          100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[1m])))
         eval_time: 7m
         exp_samples: []
       - expr: &average_source >-
-          min(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m])) and
-          (count(timestamp(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}) and rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m])) == count(rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m])))
+          min(timestamp(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}) and rate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[5m])) and
+          (count(timestamp(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}) and rate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[5m])) == count(rate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[5m])))
         eval_time: 7m
         exp_samples:
           - labels: '{}'
@@ -58,9 +58,9 @@ tests:
   # Five-second fixture scrapes allow irate to still have two samples at age 45s.
   - interval: 5s
     input_series:
-      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0"}'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle",cpu="0"}'
         values: '0+5x24'
-      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="1"}'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle",cpu="1"}'
         values: '0+1x15'
     promql_expr_test:
       - expr: *latest_source
@@ -88,9 +88,9 @@ tests:
   # A 60s-old series drops out of irate but still contributes to rate.
   - interval: 5s
     input_series:
-      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0"}'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle",cpu="0"}'
         values: '0+5x24'
-      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="1"}'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle",cpu="1"}'
         values: '0+1x12'
     promql_expr_test:
       - expr: *latest_source
@@ -108,19 +108,19 @@ tests:
   # produce a rate. The other replica has the same core ID and cannot verify it.
   - interval: 5s
     input_series:
-      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0",replica="a"}'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle",cpu="0",replica="a"}'
         values: '0+5x96'
-      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0",replica="b"}'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle",cpu="0",replica="b"}'
         values: '0+1x15 stale'
     promql_expr_test:
       - expr: >-
-          count(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m]))
+          count(irate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[1m]))
         eval_time: 2m
         exp_samples:
           - labels: '{}'
             value: 2
       - expr: >-
-          count(rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m]))
+          count(rate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[5m]))
         eval_time: 2m
         exp_samples:
           - labels: '{}'
@@ -146,9 +146,9 @@ tests:
   # A newly seen core has a timestamp but needs two samples to contribute.
   - interval: 5s
     input_series:
-      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0"}'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle",cpu="0"}'
         values: '0+5x22'
-      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="1"}'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle",cpu="1"}'
         values: '_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 1 2'
     promql_expr_test:
       - expr: *latest_source
@@ -162,7 +162,7 @@ tests:
           - labels: '{}'
             value: 110
       - expr: >-
-          count(rate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[5m]))
+          count(rate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[5m]))
         eval_time: 2m15s
         exp_samples:
           - labels: '{}'
@@ -180,7 +180,7 @@ tests:
 
   - interval: 5s
     input_series:
-      - series: 'node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle",cpu="0"}'
+      - series: 'node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle",cpu="0"}'
         values: '1'
     promql_expr_test:
       - expr: *latest_source

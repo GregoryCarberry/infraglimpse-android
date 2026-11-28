@@ -22,7 +22,7 @@ class GrafanaDockerResponseTest {
     @Test
     fun usesInstantQueriesWithIdenticalFullIdSelectorsAndTotalCpuOnly() {
         val inventoryQueries = expressions(query.inventoryBody())
-        val inventoryLabels = """job="node_exporter",instance="10.10.10.10:9100""""
+        val inventoryLabels = """job="node_exporter",instance="fixture:9100""""
         val exporterLabels = """job="cadvisor_docker",instance="cadvisor:8080""""
         assertEquals(mapOf(
             DockerQueryPart.INVENTORY to "yoga_docker_container_info{$inventoryLabels}",
@@ -266,7 +266,7 @@ class GrafanaDockerResponseTest {
             .put("data", JSONObject().put("values", columns))
     }
 
-    private fun inventoryLabels() = JSONObject().put("job", "node_exporter").put("instance", "10.10.10.10:9100")
+    private fun inventoryLabels() = JSONObject().put("job", "node_exporter").put("instance", "fixture:9100")
     private fun cadvisorLabels() = JSONObject().put("job", "cadvisor_docker").put("instance", "cadvisor:8080")
     private fun seconds(time: Instant) = time.toEpochMilli() / 1_000.0
 }

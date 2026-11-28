@@ -55,6 +55,16 @@ class MonitorViewModelTest {
     }
 
     @Test
+    fun noNodeExporterSelectorFailsClosedWithoutDashboardOrDockerRequests() =
+        withMonitor(nodeExporterSelector = null) {
+            refresh()
+            assertNull(model.state.value.nodeExporterSelector)
+            assertEquals(0, server.requestCount)
+            assertTrue(model.state.value.cpu.error != null)
+            assertTrue(model.state.value.docker.error != null)
+        }
+
+    @Test
     fun piHoleSelectorSettingsAreValidatedAtomicallyAndCanBeCleared() = withMonitor {
         model.saveSettings(
             store.settings.baseUrl, RefreshInterval.FIFTEEN_SECONDS, "", false,
@@ -593,6 +603,7 @@ class MonitorViewModelTest {
     private fun withMonitor(
         dockerBudgetMillis: Long = DOCKER_REFRESH_BUDGET_MILLIS,
         piHoleSelector: PiHoleTargetSelector? = null,
+        nodeExporterSelector: PiHoleTargetSelector? = PiHoleTargetSelector("node_exporter", "fixture:9100"),
         test: suspend Fixture.() -> Unit,
     ) {
         val certificate = HeldCertificate.Builder().addSubjectAlternativeName("localhost").build()
@@ -605,7 +616,7 @@ class MonitorViewModelTest {
             server.useHttps(serverTls.sslSocketFactory(), false)
             server.start()
             val identity = ClientIdentity(certificate.keyPair.private, arrayOf(certificate.certificate))
-            runBlocking { Fixture(server, client, this, identity, dockerBudgetMillis, piHoleSelector).test() }
+            runBlocking { Fixture(server, client, this, identity, dockerBudgetMillis, piHoleSelector, nodeExporterSelector).test() }
         }
     }
 
@@ -613,16 +624,17 @@ class MonitorViewModelTest {
         val server: MockWebServer, client: GrafanaClient, val scope: CoroutineScope, identity: ClientIdentity,
         dockerBudgetMillis: Long,
         piHoleSelector: PiHoleTargetSelector?,
+        nodeExporterSelector: PiHoleTargetSelector?,
     ) {
         var now: Instant = Instant.parse("2026-01-02T12:00:00Z")
-        val store = TestSettingsStore(server.url("/").toString())
+        val store = TestSettingsStore(server.url("/").toString(), nodeExporterSelector)
         val model = MonitorViewModel(
             store, client, { identity }, { now }, scope,
             dockerRefreshBudgetMillis = dockerBudgetMillis, piHoleSelector = piHoleSelector,
         )
 
         private val runningId = "a".repeat(64)
-        private val nodeLabels = mapOf("job" to "node_exporter", "instance" to "10.10.10.10:9100")
+        private val nodeLabels = mapOf("job" to "node_exporter", "instance" to "fixture:9100")
         private val exporter = mapOf("job" to "cadvisor_docker", "instance" to "cadvisor:8080")
         private val docker = exporter + ("id" to "/system.slice/docker-$runningId.scope")
 
@@ -720,8 +732,11 @@ class MonitorViewModelTest {
         }
     }
 
-    private class TestSettingsStore(url: String) : MonitorSettingsStore {
-        var settings = Settings(baseUrl = url, hasToken = true)
+    private class TestSettingsStore(url: String, nodeExporterSelector: PiHoleTargetSelector?) : MonitorSettingsStore {
+        var settings = Settings(
+            baseUrl = url, hasToken = true,
+            nodeExporterJob = nodeExporterSelector?.job.orEmpty(), nodeExporterInstance = nodeExporterSelector?.instance.orEmpty(),
+        )
             private set
 
         private var token: String? = "fixture-token"
@@ -738,6 +753,8 @@ class MonitorViewModelTest {
             refresh: RefreshInterval,
             replacement: String?,
             remove: Boolean,
+            nodeExporterJob: String?,
+            nodeExporterInstance: String?,
             piHoleJob: String?,
             piHoleInstance: String?,
         ) {
@@ -746,6 +763,8 @@ class MonitorViewModelTest {
                 baseUrl = url,
                 refresh = refresh,
                 hasToken = token != null,
+                nodeExporterJob = nodeExporterJob.orEmpty(),
+                nodeExporterInstance = nodeExporterInstance.orEmpty(),
                 piHoleJob = piHoleJob.orEmpty(),
                 piHoleInstance = piHoleInstance.orEmpty(),
             )

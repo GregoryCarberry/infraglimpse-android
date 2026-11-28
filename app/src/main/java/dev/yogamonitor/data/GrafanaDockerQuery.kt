@@ -7,18 +7,24 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class GrafanaDockerQuery(val evaluatedAt: Instant) {
+internal class GrafanaDockerQuery(
+    val evaluatedAt: Instant,
+    val nodeExporterTarget: PiHoleTargetSelector = PiHoleTargetSelector("node_exporter", "fixture:9100"),
+) {
+    private val inventoryLabels = nodeExporterTarget.labels()
+    private val cadvisorLabels = "job=\"$CADVISOR_JOB\",instance=\"$CADVISOR_INSTANCE\""
+    private val cadvisorUp = "up{$cadvisorLabels}"
     fun inventoryBody() = body(
-        DockerQueryPart.INVENTORY to "yoga_docker_container_info{$INVENTORY_LABELS}",
-        DockerQueryPart.INVENTORY_LAST_SUCCESS to "yoga_docker_inventory_last_success_timestamp_seconds{$INVENTORY_LABELS}",
-        DockerQueryPart.CADVISOR_UP to CADVISOR_UP,
-        DockerQueryPart.CADVISOR_SAMPLE_TIME to "timestamp($CADVISOR_UP)",
+        DockerQueryPart.INVENTORY to "yoga_docker_container_info{$inventoryLabels}",
+        DockerQueryPart.INVENTORY_LAST_SUCCESS to "yoga_docker_inventory_last_success_timestamp_seconds{$inventoryLabels}",
+        DockerQueryPart.CADVISOR_UP to cadvisorUp,
+        DockerQueryPart.CADVISOR_SAMPLE_TIME to "timestamp($cadvisorUp)",
     )
 
     fun resourceBody(ids: List<String>): RequestBody {
         require(ids.size in 1..DOCKER_CONTAINER_LIMIT && ids.distinct().size == ids.size && ids.all(CONTAINER_ID::matches))
         val cgroups = ids.joinToString("|") { "/system[.]slice/docker-$it[.]scope" }
-        val selector = """$CADVISOR_LABELS,id=~"$cgroups""""
+        val selector = """$cadvisorLabels,id=~"$cgroups""""
         val cpu = """container_cpu_usage_seconds_total{$selector,cpu="total"}"""
         val rate = "rate($cpu[2m])"
         val memory = "container_memory_working_set_bytes{$selector}"
@@ -55,11 +61,5 @@ internal const val DOCKER_CONTAINER_LIMIT = 32
 internal const val DOCKER_FRAME_LIMIT = 128
 internal val CONTAINER_ID = Regex("[0-9a-f]{64}")
 
-internal const val INVENTORY_JOB = "node_exporter"
-internal const val INVENTORY_INSTANCE = "10.10.10.10:9100"
 internal const val CADVISOR_JOB = "cadvisor_docker"
 internal const val CADVISOR_INSTANCE = "cadvisor:8080"
-
-private const val INVENTORY_LABELS = """job="$INVENTORY_JOB",instance="$INVENTORY_INSTANCE""""
-private const val CADVISOR_LABELS = """job="$CADVISOR_JOB",instance="$CADVISOR_INSTANCE""""
-private const val CADVISOR_UP = "up{$CADVISOR_LABELS}"

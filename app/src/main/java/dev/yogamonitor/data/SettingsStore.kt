@@ -25,12 +25,17 @@ internal data class Settings(
     val refresh: RefreshInterval = RefreshInterval.FIFTEEN_SECONDS,
     val hasToken: Boolean = false,
     val hasClientCertificate: Boolean = false,
+    val nodeExporterJob: String = "",
+    val nodeExporterInstance: String = "",
     val piHoleJob: String = "",
     val piHoleInstance: String = "",
 ) {
     val piHoleSelector: PiHoleTargetSelector?
         get() = if (piHoleJob.isBlank() || piHoleInstance.isBlank()) null else
             runCatching { PiHoleTargetSelector(piHoleJob, piHoleInstance) }.getOrNull()
+    val nodeExporterSelector: PiHoleTargetSelector?
+        get() = if (nodeExporterJob.isBlank() || nodeExporterInstance.isBlank()) null else
+            runCatching { PiHoleTargetSelector(nodeExporterJob, nodeExporterInstance) }.getOrNull()
 }
 
 internal interface MonitorSettingsStore {
@@ -40,6 +45,8 @@ internal interface MonitorSettingsStore {
         refresh: RefreshInterval,
         replacement: String?,
         remove: Boolean,
+        nodeExporterJob: String?,
+        nodeExporterInstance: String?,
         piHoleJob: String?,
         piHoleInstance: String?,
     )
@@ -57,6 +64,8 @@ internal class SettingsStore(context: Context) : MonitorSettingsStore {
             ?: RefreshInterval.FIFTEEN_SECONDS,
         hasToken = prefs.contains("token"),
         hasClientCertificate = prefs.contains("client_certificate_alias"),
+        nodeExporterJob = prefs.getString("node_exporter_job", "").orEmpty(),
+        nodeExporterInstance = prefs.getString("node_exporter_instance", "").orEmpty(),
         piHoleJob = prefs.getString("pihole_job", "").orEmpty(),
         piHoleInstance = prefs.getString("pihole_instance", "").orEmpty(),
     )
@@ -66,6 +75,8 @@ internal class SettingsStore(context: Context) : MonitorSettingsStore {
         refresh: RefreshInterval,
         replacement: String?,
         remove: Boolean,
+        nodeExporterJob: String?,
+        nodeExporterInstance: String?,
         piHoleJob: String?,
         piHoleInstance: String?,
     ) =
@@ -73,6 +84,8 @@ internal class SettingsStore(context: Context) : MonitorSettingsStore {
             val edit = prefs.edit().putString("base_url", url).putString("refresh", refresh.name)
                 .putString("pihole_job", piHoleJob.orEmpty())
                 .putString("pihole_instance", piHoleInstance.orEmpty())
+                .putString("node_exporter_job", nodeExporterJob.orEmpty())
+                .putString("node_exporter_instance", nodeExporterInstance.orEmpty())
             val urlChanged = read().baseUrl != url
             when {
                 replacement != null -> edit.putString("token", encrypt(url, replacement))

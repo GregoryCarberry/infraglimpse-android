@@ -3,57 +3,57 @@ tests:
   # RX resets at 60 seconds. Both streams keep a constant rate across the window.
   - interval: 15s
     input_series:
-      - series: 'node_network_receive_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}'
+      - series: 'node_network_receive_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"}'
         values: '1000000 1150000 1300000 1450000 150000 300000 450000 600000 750000'
-      - series: 'node_network_transmit_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}'
+      - series: 'node_network_transmit_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"}'
         values: '1000000+140625x8'
-      - series: 'node_network_receive_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="docker0"}'
+      - series: 'node_network_receive_bytes_total{job="node_exporter",instance="fixture:9100",device="docker0"}'
         values: '1000000+15000000x8'
-      - series: 'node_network_transmit_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="tailscale0"}'
+      - series: 'node_network_transmit_bytes_total{job="node_exporter",instance="fixture:9100",device="tailscale0"}'
         values: '1000000+15000000x8'
     promql_expr_test:
       - expr: >-
-          round(rate(node_network_receive_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}[2m])
+          round(rate(node_network_receive_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"}[2m])
           * 8 / 1000000, 0.000001)
         eval_time: 2m1s
         exp_samples:
-          - labels: '{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}'
+          - labels: '{job="node_exporter",instance="fixture:9100",device="enp3s0"}'
             value: 0.08
       - expr: >-
-          round(rate(node_network_transmit_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}[2m])
+          round(rate(node_network_transmit_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"}[2m])
           * 8 / 1000000, 0.000001)
         eval_time: 2m1s
         exp_samples:
-          - labels: '{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}'
+          - labels: '{job="node_exporter",instance="fixture:9100",device="enp3s0"}'
             value: 0.075
       - expr: >-
-          timestamp(node_network_receive_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"})
-          and rate(node_network_receive_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}[2m])
+          timestamp(node_network_receive_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"})
+          and rate(node_network_receive_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"}[2m])
         eval_time: 2m10s
         exp_samples:
-          - labels: '{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}'
+          - labels: '{job="node_exporter",instance="fixture:9100",device="enp3s0"}'
             value: 120
   - interval: 15s
     input_series:
-      - series: 'node_network_receive_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}'
+      - series: 'node_network_receive_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"}'
         values: '100+0x8'
-      - series: 'node_network_transmit_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}'
+      - series: 'node_network_transmit_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"}'
         values: '_ _ _ _ _ _ _ _ 42'
     promql_expr_test:
       - expr: >-
-          round(rate(node_network_receive_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}[2m])
+          round(rate(node_network_receive_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"}[2m])
           * 8 / 1000000, 0.000001)
         eval_time: 2m1s
         exp_samples:
-          - labels: '{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}'
+          - labels: '{job="node_exporter",instance="fixture:9100",device="enp3s0"}'
             value: 0
       - expr: >-
-          round(rate(node_network_transmit_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}[2m])
+          round(rate(node_network_transmit_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"}[2m])
           * 8 / 1000000, 0.000001)
         eval_time: 2m1s
         exp_samples: []
       - expr: >-
-          timestamp(node_network_transmit_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"})
-          and rate(node_network_transmit_bytes_total{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}[2m])
+          timestamp(node_network_transmit_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"})
+          and rate(node_network_transmit_bytes_total{job="node_exporter",instance="fixture:9100",device="enp3s0"}[2m])
         eval_time: 2m1s
         exp_samples: []

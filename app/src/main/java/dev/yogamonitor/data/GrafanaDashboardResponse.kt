@@ -91,8 +91,8 @@ private fun readDashboardResults(results: JSONObject, query: GrafanaDashboardQue
                 emptyList()
             } else {
                 val requiredLabels = when (part.group) {
-                    MetricGroup.DISK -> ROOT_FILESYSTEM_LABELS
-                    MetricGroup.NETWORK -> ETHERNET_LABELS
+                    MetricGroup.DISK -> query.rootFilesystemLabels
+                    MetricGroup.NETWORK -> query.ethernetLabels
                     MetricGroup.CPU, MetricGroup.RAM -> emptyMap()
                 }
                 readSeries(result, from, query.to, values, requiredLabels)
