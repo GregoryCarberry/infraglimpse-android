@@ -1,6 +1,6 @@
 # InfraGlimpse Android
 
-A native Android companion for a self-hosted Grafana OSS instance. InfraGlimpse version 0.9.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic, Docker containers and optional Pi-hole operational readings, with dedicated detail screens and historical charts. The application ID remains `dev.yogamonitor` for upgrade and stored-settings continuity.
+A native Android companion for a personal home-lab Grafana OSS instance and portfolio demonstration. InfraGlimpse version 0.9.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic, Docker containers and optional Pi-hole operational readings, with dedicated detail screens and historical charts. It is designed for this monitoring setup rather than as a general-purpose Grafana client. The application ID remains `dev.yogamonitor` for upgrade and stored-settings continuity. The source repository is [GregoryCarberry/infraglimpse-android](https://github.com/GregoryCarberry/infraglimpse-android).
 
 Choose a history range from 15 minutes to 24 hours. The default automatic refresh interval is 15 seconds. Settings preserves the saved interval and offers a **Manual** option. The dashboard refreshes on entry, resume and range changes. While the dashboard is visible and the activity is resumed, a monotonic clock schedules automatic refreshes from the previous start time. Slow requests skip elapsed slots, so the interval is a target. Tapping **Refresh** while idle starts a refresh and resets the automatic schedule. Taps during an active refresh are absorbed by that refresh.
 
@@ -31,9 +31,15 @@ Save settings. For an mTLS-protected server, tap **Select certificate** and choo
 
 Android Keystore protects the AES-GCM key used to encrypt the saved token. The app stores the certificate alias in app-private settings and uses the private-key handle from KeyChain for TLS signing. Saving a different base URL clears the certificate selection and clears the old token unless a replacement is supplied. The connection check refuses redirects. Settings and credentials are excluded from backups and device transfer.
 
+## Configure the Node Exporter target
+
+The dashboard CPU, RAM, root-disk, network and Docker panels use one explicitly selected Node Exporter target. Enter the exact Prometheus **job** and **instance** values from your authorised Grafana or Prometheus interface under **Node Exporter monitoring** in Settings, then save both fields together. The pair is validated and stored in app-private settings; selectors are configuration identifiers and must not be committed to Git or copied into support reports.
+
+An existing installation upgraded from an earlier release may have no Node Exporter pair saved because older versions used a built-in target. Enter the pair after the upgrade before refreshing the dashboard. An incomplete or invalid pair is rejected without replacing the previous valid pair, and clearing both fields disables the Node Exporter dependent panels until a new pair is saved. No dashboard or Docker query is sent while the pair is missing. Tests use synthetic values such as `node_exporter` and `fixture:9100`; those are examples only.
+
 ## Live CPU
 
-The app batches CPU, RAM, disk and network queries through `POST /api/ds/query` using the saved credentials and mTLS client. **Latest CPU utilisation** uses `irate(...[1m])`, which calculates the idle rate from the latest two samples per core before averaging across cores. **5-minute average** uses `rate(...[5m])` and stays separate. Both use Yoga's fixed Prometheus data source and Node Exporter filters. [Grafana Data Source API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/data_source/) · [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
+The app batches CPU, RAM, disk and network queries through `POST /api/ds/query` using the saved credentials and mTLS client. **Latest CPU utilisation** uses `irate(...[1m])`, which calculates the idle rate from the latest two samples per core before averaging across cores. **5-minute average** uses `rate(...[5m])` and stays separate. Both use the selected Prometheus data source and Node Exporter target. [Grafana Data Source API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/data_source/) · [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
 
 | History | Requested minimum step | Plotted value |
 | --- | --- | --- |
