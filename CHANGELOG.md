@@ -4,10 +4,11 @@ All notable changes to InfraGlimpse are documented here.
 
 ## Unreleased
 
+- Configurable private Node Exporter job and instance selection for CPU, RAM, root-disk, network and Docker monitoring. Upgraded installations must save the pair in Settings before those panels can query data.
+
 ## [0.9.0] - Unreleased
 
 ### Added
-- Explicit private Node Exporter job and instance configuration for CPU, RAM, root-disk, network and Docker monitoring. Upgraded installations must save the pair in Settings before those panels can query data.
 - Optional Pi-hole operational monitoring for enabled/disabled state, daily DNS queries and daily blocking percentage.
 - Separate exporter scrape availability, source-timestamp freshness, stale-data handling and retained-previous-data indicators.
 - Private job and instance selector configuration, validated and saved together in app-private settings.
