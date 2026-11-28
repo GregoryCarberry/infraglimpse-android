@@ -161,6 +161,7 @@ internal data class MonitorState(
     val disk: DiskState = DiskState(),
     val network: NetworkState = NetworkState(),
     val docker: DockerState = DockerState(),
+    val nodeExporterSelector: PiHoleTargetSelector? = null,
     val piHole: PiHoleState = PiHoleState(),
     val piHoleSelector: PiHoleTargetSelector? = null,
     val piHoleConfigured: Boolean = false,
@@ -182,6 +183,7 @@ internal class MonitorViewModel(
     scope: CoroutineScope,
     private val dockerRefreshBudgetMillis: Long = DOCKER_REFRESH_BUDGET_MILLIS,
     private val piHoleSelector: PiHoleTargetSelector? = null,
+    private val nodeExporterSelector: PiHoleTargetSelector? = null,
     internal val piHoleFreshness: Duration = Duration.ofSeconds(45),
     private val piHoleRefreshBudgetMillis: Long = PIHOLE_REFRESH_BUDGET_MILLIS,
 ) : ViewModel(scope) {
@@ -196,10 +198,12 @@ internal class MonitorViewModel(
     private val grafanaRequest = Mutex()
     private var pendingSelection: CertificateSelection? = null
     private val initialSettings = store.read()
+    private val initialNodeExporterSelector = nodeExporterSelector ?: initialSettings.nodeExporterSelector
     private val initialPiHoleSelector = piHoleSelector ?: initialSettings.piHoleSelector
     private val mutableState = MutableStateFlow(
         MonitorState(
             initialSettings,
+            nodeExporterSelector = initialNodeExporterSelector,
             piHoleSelector = initialPiHoleSelector,
             piHoleConfigured = initialPiHoleSelector != null,
         ),
@@ -231,7 +235,8 @@ internal class MonitorViewModel(
             it.copy(
                 cpu = previousCpu.copy(loading = true),
                 ram = previousRam.copy(loading = true), disk = previousDisk.copy(loading = true),
-                network = previousNetwork.copy(loading = true), docker = previousDocker.copy(loading = true),
+                network = previousNetwork.copy(loading = true),
+                docker = previousDocker.copy(loading = startingState.nodeExporterSelector != null),
                 piHole = if (startingState.piHoleSelector == null) previousPiHole else previousPiHole.copy(loading = true),
             )
         }
@@ -272,8 +277,10 @@ internal class MonitorViewModel(
             currentCoroutineContext().ensureActive()
             if (saved == null || state.value.credentialsRevision != revision) return@withLock
 
-            val panels = withSettingsErrors(onError = ::failed) {
-                val query = GrafanaDashboardQuery(range, now())
+            val panels = if (startingState.nodeExporterSelector == null) {
+                failed("Configure the Node Exporter target in Settings to load dashboard metrics.")
+            } else withSettingsErrors(onError = ::failed) {
+                val query = GrafanaDashboardQuery(range, now(), startingState.nodeExporterSelector)
                 when (val result = grafana.queryDashboard(saved.url, saved.token, saved.identity, query)) {
                     is GrafanaDashboardResult.Data -> {
                         val updatedAt = now()
@@ -334,9 +341,11 @@ internal class MonitorViewModel(
             applyLivePanels(panels)
             if (state.value.credentialsRevision != revision) return@withLock
 
-            val docker = withSettingsErrors(onError = previousDocker::inaccessible) {
+            val docker = if (startingState.nodeExporterSelector == null) {
+                previousDocker.inaccessible("Configure the Node Exporter target in Settings to load Docker data.")
+            } else withSettingsErrors(onError = previousDocker::inaccessible) {
                 val result = withTimeoutOrNull(dockerRefreshBudgetMillis) {
-                    grafana.queryDocker(saved.url, saved.token, saved.identity, GrafanaDockerQuery(now())) {
+                    grafana.queryDocker(saved.url, saved.token, saved.identity, GrafanaDockerQuery(now(), startingState.nodeExporterSelector)) {
                         state.value.credentialsRevision == revision
                     }
                 } ?: return@withSettingsErrors previousDocker.inaccessible("Docker refresh timed out.")
@@ -383,6 +392,8 @@ internal class MonitorViewModel(
         refresh: RefreshInterval,
         token: String,
         remove: Boolean,
+        nodeExporterJob: String? = null,
+        nodeExporterInstance: String? = null,
         piHoleJob: String = "",
         piHoleInstance: String = "",
     ) {
@@ -398,6 +409,20 @@ internal class MonitorViewModel(
         }
         val job = piHoleJob.trim()
         val instance = piHoleInstance.trim()
+        val savedNodeJob = state.value.settings.nodeExporterJob
+        val savedNodeInstance = state.value.settings.nodeExporterInstance
+        val nodeJob = (nodeExporterJob ?: savedNodeJob).trim()
+        val nodeInstance = (nodeExporterInstance ?: savedNodeInstance).trim()
+        if ((nodeJob.isEmpty()) != (nodeInstance.isEmpty())) {
+            mutableState.update { it.copy(message = "Enter both Node Exporter selectors, or clear both to disable dashboard monitoring.") }
+            return
+        }
+        val nodeSelector = if (nodeJob.isEmpty()) null else runCatching {
+            PiHoleTargetSelector(nodeJob, nodeInstance)
+        }.getOrElse {
+            mutableState.update { it.copy(message = "Enter valid Node Exporter selectors, or clear both to disable dashboard monitoring.") }
+            return
+        }
         if ((job.isEmpty()) != (instance.isEmpty())) {
             mutableState.update { it.copy(message = "Enter both Pi-hole Prometheus selectors, or clear both to disable monitoring.") }
             return
@@ -407,10 +432,14 @@ internal class MonitorViewModel(
             return
         }
         settingsAction {
-            store.save(baseUrl, refresh, replacement, remove, selector?.job, selector?.instance)
-            val selectorChanged = state.value.piHoleSelector != selector
+            store.save(
+                baseUrl, refresh, replacement, remove,
+                nodeSelector?.job, nodeSelector?.instance,
+                selector?.job, selector?.instance,
+            )
+            val selectorChanged = state.value.piHoleSelector != selector || state.value.nodeExporterSelector != nodeSelector
             if (state.value.settings.baseUrl != baseUrl || replacement != null || remove || selectorChanged) {
-                clearLiveMetrics(selector)
+                clearLiveMetrics(nodeSelector, selector)
             }
             "Settings saved."
         }
@@ -510,10 +539,14 @@ internal class MonitorViewModel(
         }
     }
 
-    private fun clearLiveMetrics(piHoleSelector: PiHoleTargetSelector? = state.value.piHoleSelector) {
+    private fun clearLiveMetrics(
+        nodeExporterSelector: PiHoleTargetSelector? = state.value.nodeExporterSelector,
+        piHoleSelector: PiHoleTargetSelector? = state.value.piHoleSelector,
+    ) {
         mutableState.update {
             it.copy(
                 cpu = CpuState(), ram = RamState(), disk = DiskState(), network = NetworkState(), docker = DockerState(),
+                nodeExporterSelector = nodeExporterSelector,
                 piHole = PiHoleState(),
                 piHoleSelector = piHoleSelector,
                 piHoleConfigured = piHoleSelector != null,

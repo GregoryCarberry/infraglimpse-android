@@ -187,7 +187,7 @@ class GrafanaClientTest {
     }
 
     private fun dockerInventory(query: GrafanaDockerQuery, running: String, stopped: String): String {
-        val node = """"job":"node_exporter","instance":"10.10.10.10:9100""""
+        val node = """"job":"node_exporter","instance":"fixture:9100""""
         val cadvisor = """"job":"cadvisor_docker","instance":"cadvisor:8080""""
         val live = dockerFrame(query, """$node,"container_id":"$running","name":"live","state":"running"""", 1)
         val stoppedFrame = dockerFrame(query, """$node,"container_id":"$stopped","name":"stopped","state":"exited"""", 1)
@@ -224,7 +224,7 @@ class GrafanaClientTest {
         val target = targets.getJSONObject(0)
         assertEquals("afknuv48one9sc", target.getJSONObject("datasource").getString("uid"))
         assertEquals(
-            """100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}[1m])))""",
+            """100 * (1 - avg(irate(node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}[1m])))""",
             target.getString("expr"),
         )
     }

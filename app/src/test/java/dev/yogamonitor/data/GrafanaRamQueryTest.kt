@@ -18,7 +18,7 @@ class GrafanaRamQueryTest {
 
     @Test
     fun buildsVerifiedRamExpressionAndRangeAtEveryResolution() {
-        val selector = """{job="node_exporter",instance="10.10.10.10:9100"}"""
+        val selector = """{job="node_exporter",instance="fixture:9100"}"""
         val available = "node_memory_MemAvailable_bytes$selector"
         val total = "node_memory_MemTotal_bytes$selector"
         val utilisation = "100 * (1 - $available / $total)"

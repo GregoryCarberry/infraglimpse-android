@@ -19,7 +19,7 @@ class GrafanaDiskQueryTest {
 
     @Test
     fun requestsRootExt4GaugesAndMatchingScrapeTime() {
-        val root = """{job="node_exporter",instance="10.10.10.10:9100",device="/dev/sda1",mountpoint="/",fstype="ext4"}"""
+        val root = """{job="node_exporter",instance="fixture:9100",device="/dev/sda1",mountpoint="/",fstype="ext4"}"""
         val size = "node_filesystem_size_bytes$root"
         val free = "node_filesystem_free_bytes$root"
         val avail = "node_filesystem_avail_bytes$root"
@@ -166,7 +166,7 @@ class GrafanaDiskQueryTest {
     }
 
     private fun labels(): JSONObject = JSONObject(
-        """{"job":"node_exporter","instance":"10.10.10.10:9100","device":"/dev/sda1","mountpoint":"/","fstype":"ext4"}""",
+        """{"job":"node_exporter","instance":"fixture:9100","device":"/dev/sda1","mountpoint":"/","fstype":"ext4"}""",
     )
 
     private fun gib(value: Long): Long = value * 1_073_741_824L

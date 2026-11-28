@@ -102,7 +102,7 @@ class GrafanaCpuQueryTest {
             val average = targets.getJSONObject(2)
             val timestamp = targets.getJSONObject(3)
             val averageTimestamp = targets.getJSONObject(4)
-            val idle = """node_cpu_seconds_total{job="node_exporter",instance="10.10.10.10:9100",mode="idle"}"""
+            val idle = """node_cpu_seconds_total{job="node_exporter",instance="fixture:9100",mode="idle"}"""
             val latestExpr = "100 * (1 - avg(irate($idle[1m])))"
             assertEquals(latestExpr, latest.getString("expr"))
             assertEquals("100 * (1 - avg(rate($idle[5m])))", average.getString("expr"))

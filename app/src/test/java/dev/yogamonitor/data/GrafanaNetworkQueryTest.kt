@@ -22,7 +22,7 @@ class GrafanaNetworkQueryTest {
 
     @Test
     fun requestsExactInterfaceExpressionsAtEveryHistoryResolution() {
-        val selector = """{job="node_exporter",instance="10.10.10.10:9100",device="enp3s0"}"""
+        val selector = """{job="node_exporter",instance="fixture:9100",device="enp3s0"}"""
         val rx = "node_network_receive_bytes_total$selector"
         val tx = "node_network_transmit_bytes_total$selector"
         val expected = mapOf(
@@ -240,6 +240,6 @@ class GrafanaNetworkQueryTest {
     }
 
     private fun labels(): JSONObject = JSONObject(
-        """{"job":"node_exporter","instance":"10.10.10.10:9100","device":"enp3s0"}""",
+        """{"job":"node_exporter","instance":"fixture:9100","device":"enp3s0"}""",
     )
 }

@@ -1,6 +1,6 @@
 # Cloudflare Access and Android mTLS
 
-Yoga has a Grafana HTTPS hostname protected by Cloudflare mTLS. The installed phone certificate worked against `/api/health` in Brave after QUIC was disabled. Yoga Monitor uses OkHttp over TCP with HTTPS and has no QUIC setting. The app-side work requires no changes to the tunnel or Home Assistant.
+The Yoga home-lab server has a Grafana HTTPS hostname protected by Cloudflare mTLS. The installed phone certificate worked against `/api/health` in Brave after QUIC was disabled. InfraGlimpse uses OkHttp over TCP with HTTPS and has no QUIC setting. The app-side work requires no changes to the tunnel or Home Assistant.
 
 ## Test on the phone
 

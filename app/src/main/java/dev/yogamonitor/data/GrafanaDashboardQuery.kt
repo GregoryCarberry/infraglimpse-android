@@ -8,7 +8,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class GrafanaDashboardQuery(range: HistoryRange, val to: Instant) {
+internal class GrafanaDashboardQuery(
+    range: HistoryRange,
+    val to: Instant,
+    val target: PiHoleTargetSelector = PiHoleTargetSelector("node_exporter", "fixture:9100"),
+) {
     val from: Instant = to.minus(range.duration)
     val step: Duration = Duration.ofSeconds(
         when (range) {
@@ -19,40 +23,72 @@ internal class GrafanaDashboardQuery(range: HistoryRange, val to: Instant) {
     )
     val peakBucket: Duration? = step.takeIf { it > SCRAPE_INTERVAL }
 
+    private val yoga = "job=\"${target.job}\",instance=\"${target.instance}\""
+    private val idle = "node_cpu_seconds_total{$yoga,mode=\"idle\"}"
+    private val fastIdle = "irate($idle[1m])"
+    private val averageIdle = "rate($idle[5m])"
+    private val latest = "100 * (1 - avg($fastIdle))"
+    private val average = "100 * (1 - avg($averageIdle))"
+    private val sampleTime = cpuSampleTime(fastIdle)
+    private val averageSampleTime = cpuSampleTime(averageIdle)
+    private val ramTotal = "node_memory_MemTotal_bytes{$yoga}"
+    private val ramAvailable = "node_memory_MemAvailable_bytes{$yoga}"
+    private val ramUtilisation = "100 * (1 - $ramAvailable / $ramTotal)"
+    private val ramSampleTime = "timestamp($ramAvailable) == timestamp($ramTotal)"
+    private val root = "$yoga,device=\"$DEVICE\",mountpoint=\"$MOUNTPOINT\",fstype=\"$FSTYPE\""
+    private val diskSize = "node_filesystem_size_bytes{$root}"
+    private val diskFree = "node_filesystem_free_bytes{$root}"
+    private val diskAvailable = "node_filesystem_avail_bytes{$root}"
+    private val diskSampleTime = "(timestamp($diskSize) == timestamp($diskFree)) == timestamp($diskAvailable)"
+    private val ethernet = "$yoga,device=\"$NETWORK_DEVICE\""
+    private val rxCounter = "node_network_receive_bytes_total{$ethernet}"
+    private val txCounter = "node_network_transmit_bytes_total{$ethernet}"
+    private val rxRate = "rate($rxCounter[2m])"
+    private val txRate = "rate($txCounter[2m])"
+    private val networkRx = "$rxRate * 8 / 1000000"
+    private val networkTx = "$txRate * 8 / 1000000"
+    private val networkRxTime = "timestamp($rxCounter) and $rxRate"
+    private val networkTxTime = "timestamp($txCounter) and $txRate"
+
     fun body() = JSONObject()
         .put("from", from.toEpochMilli().toString())
         .put("to", to.toEpochMilli().toString())
         .put("queries", JSONArray()
             .put(target(GrafanaQueryPart.CPU_HISTORY, cpuHistoryExpression(), true, step))
-            .put(target(GrafanaQueryPart.CPU_LATEST, LATEST, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.CPU_AVERAGE, AVERAGE, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.CPU_SAMPLE_TIME, SAMPLE_TIME, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.CPU_AVERAGE_SAMPLE_TIME, AVERAGE_SAMPLE_TIME, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.RAM_HISTORY, RAM_UTILISATION, true, step))
-            .put(target(GrafanaQueryPart.RAM_LATEST, RAM_UTILISATION, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.RAM_TOTAL, RAM_TOTAL, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.RAM_AVAILABLE, RAM_AVAILABLE, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.RAM_SAMPLE_TIME, RAM_SAMPLE_TIME, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.DISK_SIZE_HISTORY, DISK_SIZE, true, step))
-            .put(target(GrafanaQueryPart.DISK_FREE_HISTORY, DISK_FREE, true, step))
-            .put(target(GrafanaQueryPart.DISK_AVAILABLE_HISTORY, DISK_AVAILABLE, true, step))
-            .put(target(GrafanaQueryPart.DISK_SIZE, DISK_SIZE, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.DISK_FREE, DISK_FREE, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.DISK_AVAILABLE, DISK_AVAILABLE, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.DISK_SAMPLE_TIME, DISK_SAMPLE_TIME, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.NETWORK_RX_HISTORY, NETWORK_RX, true, step))
-            .put(target(GrafanaQueryPart.NETWORK_TX_HISTORY, NETWORK_TX, true, step))
-            .put(target(GrafanaQueryPart.NETWORK_RX_LATEST, NETWORK_RX, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.NETWORK_TX_LATEST, NETWORK_TX, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.NETWORK_RX_SAMPLE_TIME, NETWORK_RX_TIME, false, SCRAPE_INTERVAL))
-            .put(target(GrafanaQueryPart.NETWORK_TX_SAMPLE_TIME, NETWORK_TX_TIME, false, SCRAPE_INTERVAL)),
+            .put(target(GrafanaQueryPart.CPU_LATEST, latest, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.CPU_AVERAGE, average, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.CPU_SAMPLE_TIME, sampleTime, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.CPU_AVERAGE_SAMPLE_TIME, averageSampleTime, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.RAM_HISTORY, ramUtilisation, true, step))
+            .put(target(GrafanaQueryPart.RAM_LATEST, ramUtilisation, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.RAM_TOTAL, ramTotal, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.RAM_AVAILABLE, ramAvailable, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.RAM_SAMPLE_TIME, ramSampleTime, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.DISK_SIZE_HISTORY, diskSize, true, step))
+            .put(target(GrafanaQueryPart.DISK_FREE_HISTORY, diskFree, true, step))
+            .put(target(GrafanaQueryPart.DISK_AVAILABLE_HISTORY, diskAvailable, true, step))
+            .put(target(GrafanaQueryPart.DISK_SIZE, diskSize, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.DISK_FREE, diskFree, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.DISK_AVAILABLE, diskAvailable, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.DISK_SAMPLE_TIME, diskSampleTime, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.NETWORK_RX_HISTORY, networkRx, true, step))
+            .put(target(GrafanaQueryPart.NETWORK_TX_HISTORY, networkTx, true, step))
+            .put(target(GrafanaQueryPart.NETWORK_RX_LATEST, networkRx, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.NETWORK_TX_LATEST, networkTx, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.NETWORK_RX_SAMPLE_TIME, networkRxTime, false, SCRAPE_INTERVAL))
+            .put(target(GrafanaQueryPart.NETWORK_TX_SAMPLE_TIME, networkTxTime, false, SCRAPE_INTERVAL)),
         )
         .toString()
         .toRequestBody("application/json".toMediaType())
 
     private fun cpuHistoryExpression(): String = peakBucket?.let {
-        "max_over_time(($LATEST)[${it.seconds}s:15s])"
-    } ?: LATEST
+        "max_over_time(($latest)[${it.seconds}s:15s])"
+    } ?: latest
+
+    private fun cpuSampleTime(contributors: String): String {
+        val matched = "timestamp($idle) and $contributors"
+        return "min($matched) and (count($matched) == count($contributors))"
+    }
 
     private fun target(part: GrafanaQueryPart, expression: String, range: Boolean, interval: Duration) =
         JSONObject()
@@ -83,49 +119,26 @@ internal enum class GrafanaQueryPart(val ref: String, val group: MetricGroup = M
 
 internal const val GRAFANA_MAX_POINTS = 512
 internal val SCRAPE_INTERVAL = Duration.ofSeconds(15)
-private const val JOB = "node_exporter"
-private const val INSTANCE = "10.10.10.10:9100"
 private const val DEVICE = "/dev/sda1"
 private const val MOUNTPOINT = "/"
 private const val FSTYPE = "ext4"
-private const val YOGA = "job=\"$JOB\",instance=\"$INSTANCE\""
-private const val IDLE = """node_cpu_seconds_total{$YOGA,mode="idle"}"""
-private const val FAST_IDLE = "irate($IDLE[1m])"
-private const val AVERAGE_IDLE = "rate($IDLE[5m])"
-private const val LATEST = "100 * (1 - avg($FAST_IDLE))"
-private const val AVERAGE = "100 * (1 - avg($AVERAGE_IDLE))"
-private val SAMPLE_TIME = cpuSampleTime(FAST_IDLE)
-private val AVERAGE_SAMPLE_TIME = cpuSampleTime(AVERAGE_IDLE)
 
-private fun cpuSampleTime(contributors: String): String {
-    val matched = "timestamp($IDLE) and $contributors"
-    return "min($matched) and (count($matched) == count($contributors))"
-}
+internal val GrafanaDashboardQuery.rootFilesystemLabels: Map<String, String>
+    get() = mapOf(
+        "job" to target.job, "instance" to target.instance, "device" to DEVICE,
+        "mountpoint" to MOUNTPOINT, "fstype" to FSTYPE,
+    )
 
-private const val RAM_TOTAL = "node_memory_MemTotal_bytes{$YOGA}"
-private const val RAM_AVAILABLE = "node_memory_MemAvailable_bytes{$YOGA}"
-private const val RAM_UTILISATION = "100 * (1 - $RAM_AVAILABLE / $RAM_TOTAL)"
-private const val RAM_SAMPLE_TIME = "timestamp($RAM_AVAILABLE) == timestamp($RAM_TOTAL)"
-
-private const val ROOT = "$YOGA,device=\"$DEVICE\",mountpoint=\"$MOUNTPOINT\",fstype=\"$FSTYPE\""
-private const val DISK_SIZE = "node_filesystem_size_bytes{$ROOT}"
-private const val DISK_FREE = "node_filesystem_free_bytes{$ROOT}"
-private const val DISK_AVAILABLE = "node_filesystem_avail_bytes{$ROOT}"
-private const val DISK_SAMPLE_TIME = "(timestamp($DISK_SIZE) == timestamp($DISK_FREE)) == timestamp($DISK_AVAILABLE)"
-
-internal val ROOT_FILESYSTEM_LABELS = mapOf(
-    "job" to JOB, "instance" to INSTANCE, "device" to DEVICE, "mountpoint" to MOUNTPOINT, "fstype" to FSTYPE,
-)
+// Synthetic compatibility fixtures for JVM response tests; production queries receive an explicit target.
+internal val ROOT_FILESYSTEM_LABELS = GrafanaDashboardQuery(
+    HistoryRange.FIFTEEN_MINUTES, Instant.EPOCH,
+).rootFilesystemLabels
 
 internal const val NETWORK_DEVICE = "enp3s0"
-private const val ETHERNET = "$YOGA,device=\"$NETWORK_DEVICE\""
-private const val RX_COUNTER = "node_network_receive_bytes_total{$ETHERNET}"
-private const val TX_COUNTER = "node_network_transmit_bytes_total{$ETHERNET}"
-private const val RX_RATE = "rate($RX_COUNTER[2m])"
-private const val TX_RATE = "rate($TX_COUNTER[2m])"
-private const val NETWORK_RX = "$RX_RATE * 8 / 1000000"
-private const val NETWORK_TX = "$TX_RATE * 8 / 1000000"
-private const val NETWORK_RX_TIME = "timestamp($RX_COUNTER) and $RX_RATE"
-private const val NETWORK_TX_TIME = "timestamp($TX_COUNTER) and $TX_RATE"
 
-internal val ETHERNET_LABELS = mapOf("job" to JOB, "instance" to INSTANCE, "device" to NETWORK_DEVICE)
+internal val GrafanaDashboardQuery.ethernetLabels: Map<String, String>
+    get() = mapOf("job" to target.job, "instance" to target.instance, "device" to NETWORK_DEVICE)
+
+internal val ETHERNET_LABELS = GrafanaDashboardQuery(
+    HistoryRange.FIFTEEN_MINUTES, Instant.EPOCH,
+).ethernetLabels

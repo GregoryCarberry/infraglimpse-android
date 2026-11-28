@@ -26,13 +26,17 @@ private fun parseDockerResponse(
         GrafanaDockerResult.Failure(ConnectionResult.QUERY_ERROR)
     } else {
         val results = root.getJSONObject("results")
-        GrafanaDockerResult.Data(DockerFrames(results, query.evaluatedAt).parse())
+        GrafanaDockerResult.Data(DockerFrames(results, query.evaluatedAt, query.nodeExporterTarget).parse())
     }
 } catch (_: JSONException) {
     GrafanaDockerResult.Failure(ConnectionResult.UNEXPECTED_RESPONSE)
 }
 
-private class DockerFrames(private val results: JSONObject, private val evaluatedAt: Instant) {
+private class DockerFrames(
+    private val results: JSONObject,
+    private val evaluatedAt: Instant,
+    private val nodeExporterTarget: PiHoleTargetSelector,
+) {
     private val issues = mutableMapOf<DockerQueryPart, MutableSet<DockerQueryIssue>>()
 
     fun inventory(): DockerSnapshot {
@@ -200,8 +204,8 @@ private class DockerFrames(private val results: JSONObject, private val evaluate
             throw JSONException("Invalid series labels")
         }
         val inventory = part == DockerQueryPart.INVENTORY || part == DockerQueryPart.INVENTORY_LAST_SUCCESS
-        val job = if (inventory) INVENTORY_JOB else CADVISOR_JOB
-        val instance = if (inventory) INVENTORY_INSTANCE else CADVISOR_INSTANCE
+        val job = if (inventory) nodeExporterTarget.job else CADVISOR_JOB
+        val instance = if (inventory) nodeExporterTarget.instance else CADVISOR_INSTANCE
         if (labels.label("job") != job || labels.label("instance") != instance) {
             throw JSONException("Unexpected target labels")
         }

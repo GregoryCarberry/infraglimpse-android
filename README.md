@@ -1,6 +1,8 @@
 # InfraGlimpse Android
 
-A native Android companion for a self-hosted Grafana OSS instance. InfraGlimpse version 0.9.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic, Docker containers and optional Pi-hole operational readings, with dedicated detail screens and historical charts. The application ID remains `dev.yogamonitor` for upgrade and stored-settings continuity.
+A native Android companion for a personal home-lab Grafana OSS instance and portfolio demonstration. InfraGlimpse version 1.0.0 provides a compact dashboard for CPU, RAM, root filesystem, Ethernet traffic, Docker containers and optional Pi-hole operational readings, with dedicated detail screens and historical charts. It is a stable personal monitoring application for this setup, not a general-purpose Grafana client. The application ID remains `dev.yogamonitor` for upgrade and stored-settings continuity. The source repository is [GregoryCarberry/infraglimpse-android](https://github.com/GregoryCarberry/infraglimpse-android).
+
+<img src="docs/infraglimpse-logo.png" alt="InfraGlimpse logo" width="420">
 
 Choose a history range from 15 minutes to 24 hours. The default automatic refresh interval is 15 seconds. Settings preserves the saved interval and offers a **Manual** option. The dashboard refreshes on entry, resume and range changes. While the dashboard is visible and the activity is resumed, a monotonic clock schedules automatic refreshes from the previous start time. Slow requests skip elapsed slots, so the interval is a target. Tapping **Refresh** while idle starts a refresh and resets the automatic schedule. Taps during an active refresh are absorbed by that refresh.
 
@@ -31,9 +33,15 @@ Save settings. For an mTLS-protected server, tap **Select certificate** and choo
 
 Android Keystore protects the AES-GCM key used to encrypt the saved token. The app stores the certificate alias in app-private settings and uses the private-key handle from KeyChain for TLS signing. Saving a different base URL clears the certificate selection and clears the old token unless a replacement is supplied. The connection check refuses redirects. Settings and credentials are excluded from backups and device transfer.
 
+## Configure the Node Exporter target
+
+The dashboard CPU, RAM, root-disk, network and Docker panels use one explicitly selected Node Exporter target. Enter the exact Prometheus **job** and **instance** values from your authorised Grafana or Prometheus interface under **Node Exporter monitoring** in Settings, then save both fields together. The pair is validated and stored in app-private settings; selectors are configuration identifiers and must not be committed to Git or copied into support reports.
+
+An existing installation upgraded from an earlier release may have no Node Exporter pair saved because older versions used a built-in target. Enter the pair after the upgrade before refreshing the dashboard. An incomplete or invalid pair is rejected without replacing the previous valid pair, and clearing both fields disables the Node Exporter dependent panels until a new pair is saved. No dashboard or Docker query is sent while the pair is missing. Tests use synthetic values such as `node_exporter` and `fixture:9100`; those are examples only.
+
 ## Live CPU
 
-The app batches CPU, RAM, disk and network queries through `POST /api/ds/query` using the saved credentials and mTLS client. **Latest CPU utilisation** uses `irate(...[1m])`, which calculates the idle rate from the latest two samples per core before averaging across cores. **5-minute average** uses `rate(...[5m])` and stays separate. Both use Yoga's fixed Prometheus data source and Node Exporter filters. [Grafana Data Source API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/data_source/) · [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
+The app batches CPU, RAM, disk and network queries through `POST /api/ds/query` using the saved credentials and mTLS client. **Latest CPU utilisation** uses `irate(...[1m])`, which calculates the idle rate from the latest two samples per core before averaging across cores. **5-minute average** uses `rate(...[5m])` and stays separate. Both use the selected Prometheus data source and Node Exporter target. [Grafana Data Source API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/api-legacy/data_source/) · [Prometheus query functions](https://prometheus.io/docs/prometheus/latest/querying/functions/)
 
 | History | Requested minimum step | Plotted value |
 | --- | --- | --- |
@@ -64,7 +72,7 @@ The disk chart follows the dashboard range and the requested steps in the CPU ta
 
 Both directions use the selected dashboard range and the requested steps in the CPU table. The chart uses a shared Mb/s scale based on the plotted data and leaves gaps for missing points. Each current reading shows its source counter sample age and is flagged stale at 45 seconds when the timestamp is valid. A reading with a missing or invalid timestamp is labeled **Source freshness unverified**, including after a successful refresh. A per-direction query error leaves the other direction's valid data available. A failed transport refresh retains the previous data with its previous-data label.
 
-JUnit covers query construction, data-frame parsing, precision, missing values, partial failures and the shared mTLS transport. Run `promtool test rules app/src/test/resources/promql/*.yml` for synthetic CPU, network and Docker checks. The v0.3.0 disk readings were verified against Grafana on a physical Android phone. The v0.4.0 network panel was verified on a physical Android phone. RX/TX activity closely followed Grafana during a qBittorrent download and NAS transfer. History-range switching and CPU/RAM/disk regression checks passed. No exact numerical accuracy comparison was recorded. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
+JUnit covers query construction, data-frame parsing, precision, missing values, partial failures and the shared mTLS transport. Run `promtool test rules app/src/test/resources/promql/*.yml` for synthetic CPU, network and Docker checks. Numerical comparisons are subject to scrape timing, changing workloads and display rounding; aligned verification passed for the available readings, while exact network precision and source-age alignment remain observational limitations. See [Cloudflare Access and Android mTLS](docs/remote-access.md) for the phone checklist.
 
 ## Live Docker
 
